@@ -19,7 +19,10 @@
   canvas { display: block; width: 100%; height: 100%; touch-action: none; }
   #bar { position: fixed; bottom: 12px; right: 12px; display: flex; gap: 8px; align-items: center; }
   button { font: inherit; font-size: 15px; padding: 8px 14px; border: 0; border-radius: 8px; background: #fff; cursor: pointer; }
-  #status { background: rgba(255,255,255,.85); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  #status, #net { background: rgba(255,255,255,.85); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  [hidden] { display: none !important; }
+  #rotate { display: none; position: fixed; top: 12%; left: 0; right: 0; text-align: center; font-size: 22px; font-weight: bold; color: #1d3b55; pointer-events: none; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: block; } }
 </style>
 </head>
 <body>
@@ -29,8 +32,11 @@
   <button id="full">מסך מלא</button>
   <button id="sound">🔊 הפעלת צליל</button>
   <span id="status">micro:bit לא מחובר (אפשר לשחק עם מקש הרווח)</span>
+  <span id="net">🌐 מתחבר…</span>
 </div>
+<div id="rotate">📱↻ סובבו את הטלפון לרוחב</div>
 
+<script src="config.js"></script>
 <script>
 "use strict";
 
@@ -66,8 +72,11 @@ let keyDown = false, pointerDown = false, boardDown = false, lastBoardMsg = 0;
 function pressed() {
   // אם ה־micro:bit הפסיק לדבר, מתייחסים לכפתור כמשוחרר
   if (performance.now() - lastBoardMsg > 600) boardDown = false;
-  return keyDown || pointerDown || boardDown;
+  // אותו דבר לכפתור שמגיע דרך האינטרנט
+  if (performance.now() - lastRemoteMsg > 1800) remoteDown = false;
+  return keyDown || pointerDown || boardDown || (!port && remoteDown);
 }
+let remoteDown = false, lastRemoteMsg = -10000;
 
 addEventListener("keydown", e => { if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); keyDown = true; } });
 addEventListener("keyup", e => { if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); keyDown = false; } });
@@ -110,6 +119,7 @@ async function openPort(p) {
         boardDown = msg === "glider:UP";
         lastBoardMsg = performance.now();
         statusEl.textContent = boardDown ? "micro:bit מחובר · הכפתור לחוץ" : "micro:bit מחובר";
+        relay(boardDown);   // שולחים גם לטלפונים
       }
     }
   } catch (err) {
@@ -137,6 +147,63 @@ if ("serial" in navigator) {
   connectBtn.disabled = true;
   statusEl.textContent = "כדי לחבר micro:bit צריך Chrome או Edge";
 }
+
+// ---------- טלפונים דרך Ably ----------
+// המחשב (שמחובר ל־micro:bit) שולח את מצב הכפתור, והטלפונים מקבלים אותו
+const netEl = document.getElementById("net");
+let channel = null, sentDown = null, sentAt = 0;
+
+// טלפון לא מתחבר ל־micro:bit בעצמו, אז מסתירים את מה שלא שייך אליו
+if (matchMedia("(pointer: coarse)").matches) connectBtn.hidden = statusEl.hidden = true;
+
+function relay(down) {
+  if (!channel) return;
+  const now = performance.now();
+  // מיד בשינוי, ובנוסף תזכורת: כל חצי שנייה בלחיצה, כל 3 שניות במנוחה
+  if (down === sentDown && now - sentAt < (down ? 500 : 3000)) return;
+  sentDown = down;
+  sentAt = now;
+  channel.publish("btn", down ? "1" : "0").catch(err => console.warn("ably:", err.message));
+}
+
+function deviceId() {
+  const random = "player-" + Math.random().toString(36).slice(2, 10);
+  try {
+    const id = localStorage.getItem("gliderId") || random;
+    localStorage.setItem("gliderId", id);
+    return id;
+  } catch (err) {
+    return random;
+  }
+}
+
+function startNet(key) {
+  const script = document.createElement("script");
+  script.src = "https://cdn.ably.com/lib/ably.min-3.js";
+  script.onerror = () => netEl.textContent = "אין חיבור לאינטרנט";
+  script.onload = () => {
+    try {
+      const client = AblyPubSub.createClient({ key, clientId: deviceId() });
+      client.connection.on(change => {
+        netEl.textContent = change.current === "connected" ? "🌐 מחובר"
+          : change.current === "failed" ? "המפתח של Ably לא תקין" : "🌐 מתחבר…";
+      });
+      channel = client.channels.get("paraglider");
+      channel.subscribe("btn", message => {
+        if (port) return;   // המחשב שמחובר ל־micro:bit לא מקשיב לעצמו
+        remoteDown = message.data === "1";
+        lastRemoteMsg = performance.now();
+        netEl.textContent = remoteDown ? "🌐 מחובר לתחנה · הכפתור לחוץ" : "🌐 מחובר לתחנה";
+      }).catch(err => netEl.textContent = "בעיה במפתח של Ably (בדקו את המפתח ואת ההרשאות)");
+    } catch (err) {
+      netEl.textContent = "המפתח של Ably לא תקין";
+    }
+  };
+  document.head.appendChild(script);
+}
+
+if (typeof ABLY_KEY === "string" && ABLY_KEY.includes(":")) startNet(ABLY_KEY);
+else netEl.hidden = true;
 
 document.getElementById("full").onclick = e => {
   e.target.blur();
@@ -722,9 +789,9 @@ function text(str, x, ty, size, color = "#fff") {
   ctx.lineWidth = size / 7;
   ctx.lineJoin = "round";
   ctx.strokeStyle = "#1d3b55";
-  ctx.strokeText(str, x, ty);
+  ctx.strokeText(str, x, ty, W - 40);   // מצטמצם במסך צר
   ctx.fillStyle = color;
-  ctx.fillText(str, x, ty);
+  ctx.fillText(str, x, ty, W - 40);
 }
 
 function draw() {
