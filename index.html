@@ -86,7 +86,7 @@ async function openPort(p) {
   port = p;
   try {
     // חוצץ קטן, אחרת ההודעות מגיעות בקבוצות ובאיחור
-    await p.open({ baudRate: 115200, bufferSize: 64 });
+    await p.open({ baudRate: 115200, bufferSize: 16 });
   } catch (err) {
     port = null;
     statusEl.textContent = "לא הצלחתי להתחבר. סגרו את MakeCode, נתקו וחברו שוב";
@@ -96,46 +96,32 @@ async function openPort(p) {
   statusEl.textContent = "מחובר, מחכה להודעה מה־micro:bit…";
   const decoder = new TextDecoder();
   let buffer = "";
-  const opened = performance.now();
-  const watch = setInterval(() => {
-    if (performance.now() - Math.max(opened, lastBoardMsg) > 3000) {
-      statusEl.textContent = "אין הודעות מהתחנה. בדקו שהיא דולקת, ושלמחשב מחובר ה־micro:bit המקלט";
-    }
-  }, 1000);
-
-  // שגיאת קריאה רגעית (למשל חוצץ מלא) לא מנתקת: p.readable נשאר, וקוראים שוב
-  while (p.readable) {
-    const reader = p.readable.getReader();
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop();
-        for (const line of lines) {
-          const msg = line.trim();
-          if (msg !== "glider:UP" && msg !== "glider:DOWN") continue;
-          boardDown = msg === "glider:UP";
-          lastBoardMsg = performance.now();
-          statusEl.textContent = boardDown ? "micro:bit מחובר · הכפתור לחוץ" : "micro:bit מחובר";
-        }
+  const reader = p.readable.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        const msg = line.trim();
+        if (msg !== "glider:UP" && msg !== "glider:DOWN") continue;
+        boardDown = msg === "glider:UP";
+        lastBoardMsg = performance.now();
+        statusEl.textContent = boardDown ? "micro:bit מחובר · הכפתור לחוץ" : "micro:bit מחובר";
       }
-      break;
-    } catch (err) {
-      console.warn("serial:", err.name);
-      buffer = "";
-    } finally {
-      reader.releaseLock();
     }
+  } catch (err) {
+    // הכבל נותק
+  } finally {
+    reader.releaseLock();
+    try { await p.close(); } catch (err) {}
+    port = null;
+    boardDown = false;
+    connectBtn.hidden = false;
+    statusEl.textContent = "ה־micro:bit נותק";
   }
-
-  clearInterval(watch);
-  try { await p.close(); } catch (err) {}
-  port = null;
-  boardDown = false;
-  connectBtn.hidden = false;
-  statusEl.textContent = "ה־micro:bit נותק";
 }
 
 if ("serial" in navigator) {
