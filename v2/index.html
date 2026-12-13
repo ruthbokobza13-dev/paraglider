@@ -101,11 +101,11 @@ function terrainH(x, z) {
 
 // ---------- סצנה ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, HIGH ? 1.5 : 1));
+renderer.setPixelRatio(1);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.5;
-renderer.shadowMap.enabled = HIGH;
+renderer.shadowMap.enabled = false;   // צללים מאטים מאוד כרטיסי מסך מובנים
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
 
@@ -120,7 +120,23 @@ function makeSky() {
   u.sunPosition.value.copy(sun);
   return s;
 }
-const sky = makeSky(); scene.add(sky);
+// השמיים: כיפה פשוטה עם מעבר צבע וזוהר שמש (שיידר השמיים המלא כבד מדי לכרטיסי מסך מובנים)
+const sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { sunDir: { value: sun.clone() } },
+  vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: `varying vec3 vDir; uniform vec3 sunDir;
+    void main(){
+      float h = vDir.y;
+      vec3 top = vec3(0.12, 0.33, 0.72), horizon = vec3(0.78, 0.86, 0.93), low = vec3(0.70, 0.79, 0.88);
+      vec3 col = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, low, min(1.0, -h * 4.0));
+      float s = max(dot(normalize(vDir), sunDir), 0.0);
+      col += vec3(1.0, 0.92, 0.75) * (pow(s, 900.0) * 6.0 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.12);
+      gl_FragColor = vec4(col * 2.2, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }` }));
+scene.add(sky);
 const envScene = new THREE.Scene(); envScene.add(makeSky());
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(envScene).texture;
 const light = new THREE.DirectionalLight(0xfff0d8, 2.8);
@@ -147,19 +163,19 @@ const roundGeo = new THREE.IcosahedronGeometry(2.6, 1);
   roundGeo.translate(0, 4.2, 0); roundGeo.computeVertexNormals();
 }
 const treeMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-const PINES = HIGH ? 1400 : 650, ROUNDS = HIGH ? 400 : 200;
+const PINES = HIGH ? 800 : 450, ROUNDS = HIGH ? 250 : 130;
 const C = c => new THREE.Color(c);
 const cMeadow = C("#6c9a3f"), cForest = C("#2c4a28"), cRock = C("#7a7469"), cRockDark = C("#4d4a45"), cSnow = C("#f6f8fc"), cSand = C("#bba67c");
 const tmpC = new THREE.Color(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
 
 function makeChunk() {
-  const geo = new THREE.PlaneGeometry(WIDTH, LEN, HIGH ? 300 : 160, HIGH ? 30 : 18);
+  const geo = new THREE.PlaneGeometry(WIDTH, LEN, HIGH ? 220 : 140, HIGH ? 24 : 16);
   geo.rotateX(-Math.PI / 2);
   geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
   const mesh = new THREE.Mesh(geo, groundMat);
   mesh.receiveShadow = true;
   const pines = new THREE.InstancedMesh(pineGeo, treeMat, PINES), rounds = new THREE.InstancedMesh(roundGeo, treeMat, ROUNDS);
-  pines.castShadow = rounds.castShadow = HIGH;
+  pines.castShadow = rounds.castShadow = false;   // צללי עצים כבדים מדי למחשבים רגילים
   pines.frustumCulled = rounds.frustumCulled = false;
   scene.add(mesh, pines, rounds);
   const n = geo.attributes.position.count;
@@ -214,8 +230,10 @@ const chunks = [];
 for (let i = 0; i < CHUNKS; i++) { const ch = makeChunk(); buildChunk(ch, LEN - i * LEN); chunks.push(ch); }
 
 // ---------- מים ----------
+// מים עם השתקפות אמיתית מציירים את כל העולם פעמיים, ולכן רק עם ?q=ultra
+const ULTRA = q === "ultra";
 let water;
-if (HIGH) {
+if (ULTRA) {
   const N = 256, nc = document.createElement("canvas"); nc.width = nc.height = N;
   const nctx = nc.getContext("2d"), img = nctx.createImageData(N, N);
   const wave = (x, y) => f2(x / 22, y / 22, 4) + 0.5 * f2(x / 9 + 40, y / 9, 3);
@@ -664,7 +682,7 @@ function render(dt) {
   light.position.copy(sun).multiplyScalar(400).add(glider.position);
   light.target.position.copy(glider.position).add(new THREE.Vector3(0, 0, -60));
   water.position.x = camera.position.x; water.position.z = camera.position.z - 600;
-  if (HIGH) water.material.uniforms.time.value += dt * 0.5;
+  if (ULTRA) water.material.uniforms.time.value += dt * 0.5;
 
   for (const ch of chunks) if (ch.z0 - LEN > camera.position.z + 40) buildChunk(ch, Math.min(...chunks.map(c => c.z0)) - LEN);
   for (const cl of clouds) if (cl.position.z > camera.position.z + 80) {
@@ -686,8 +704,8 @@ function render(dt) {
 
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now; time += dt;
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));   // אף פעם לא שלילי
+  last = Math.max(last, now); time += dt;
   update(dt);
   render(dt);
   requestAnimationFrame(frame);
@@ -695,7 +713,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 window.__game = { g, keys, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
-  hitLog, terrainH, valleyX, valleyW,
+  hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer,
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
