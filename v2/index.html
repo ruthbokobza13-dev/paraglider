@@ -12,6 +12,9 @@
   #score { right: 16px; }
   #lives { left: 16px; letter-spacing: 4px; }
   #streak { left: 50%; transform: translateX(-50%); }
+  #toast { position: fixed; top: 90px; left: 50%; transform: translateX(-50%); color: #fff; font-weight: bold; font-size: 34px;
+           background: rgba(14,40,70,.55); padding: 10px 26px; border-radius: 16px; text-shadow: 0 2px 6px rgba(0,0,0,.5);
+           opacity: 0; transition: opacity .4s; pointer-events: none; white-space: nowrap; }
   #flash { position: fixed; inset: 0; background: #ff2a2a; opacity: 0; pointer-events: none; transition: opacity .35s; }
   #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   #overlay .card { background: rgba(14,40,70,.6); border: 2px solid rgba(255,255,255,.45); border-radius: 24px;
@@ -34,14 +37,16 @@
 <div class="hud" id="streak" hidden>🐦 0/15</div>
 <div class="hud" id="lives" hidden>❤️❤️❤️</div>
 <div id="flash"></div>
+<div id="toast"></div>
 <div id="overlay">
   <div class="card" id="card">
     <h1>מצנח רחיפה</h1>
     <p>רווח או ↑ · מאוורר (עולים)</p>
     <p>← → · פנייה</p>
     <p>התחמקו מציפורים, מהרים ומגשרים · 3 לבבות</p>
+    <p>🌈 15 ציפורים ברצף = קשת בענן!</p>
     <p class="go">לחצו רווח כדי להתחיל</p>
-    <small>גרסת בדיקה · שלבים 1–3</small>
+    <small>גרסת בדיקה · שלבים 1–4</small>
   </div>
 </div>
 <div id="bar">
@@ -60,9 +65,10 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
 // ---------- הגדרות שאפשר לשנות ----------
-const START_SPEED = 50;     // מהירות קדימה בהתחלה (מטר בשנייה)
-const MAX_SPEED = 105;      // מהירות מקסימלית
-const SPEED_UP = 0.9;       // כמה המהירות עולה בכל שנייה
+const START_SPEED = 62;     // מהירות קדימה בהתחלה (מטר בשנייה)
+const MAX_SPEED = 130;      // מהירות מקסימלית
+const SPEED_UP = 1.3;       // כמה המהירות עולה בכל שנייה
+const RIDE_TIME = 5;        // כמה שניות מחליקים על הקשת בענן
 const LIFT = 40, SINK = 30; // עלייה עם מאוורר, צניחה בלעדיו
 const MAX_UP = 22, MAX_DOWN = 18;
 const TURN = 85, MAX_SIDE = 46;
@@ -88,15 +94,44 @@ const valleyX = z => 70 * Math.sin(z / 430) + 30 * Math.sin(z / 190 + 1);
 function valleyW(z) {
   const far = Math.min(1, -z / 9000);
   const pinch = smooth(0.55, 0.95, 0.5 + 0.5 * Math.sin(z / 380 + 2) * Math.sin(z / 1130));
-  return 72 - pinch * (26 + 18 * far) - far * 10;
+  return 64 - pinch * (24 + 16 * far) - far * 10;
 }
-function terrainH(x, z) {
+// ---------- אזורי נוף: כל 1600 מטר הנוף מתחלף ----------
+const C = c => new THREE.Color(c);
+const BIOMES = [
+  { name: "🌲 יער ירוק", amp: 1.0, steep: 1.2, terrace: 0, jag: false, snow: 200,
+    meadow: C("#6c9a3f"), forest: C("#2c4a28"), rock: C("#7a7469"), rockDark: C("#4d4a45"), sand: C("#bba67c"),
+    trees: 1, pine: 0.72, pineHSL: [0.31, 0.42, 0.12], roundHues: [0.22, 0.27], roundSL: [0.5, 0.22], treeSize: 1 },
+  { name: "🏜️ קניון אדום", amp: 0.85, steep: 0.3, terrace: 15, jag: false, snow: 999,
+    meadow: C("#b98a52"), forest: C("#9a6a3c"), rock: C("#b5562f"), rockDark: C("#7a3520"), sand: C("#d9b77e"),
+    trees: 0.22, pine: 0.08, pineHSL: [0.3, 0.3, 0.16], roundHues: [0.12, 0.16], roundSL: [0.35, 0.3], treeSize: 0.55 },
+  { name: "🏔️ פסגות מושלגות", amp: 1.55, steep: 0.8, terrace: 0, jag: true, snow: 80,
+    meadow: C("#7d9a6a"), forest: C("#3b5a40"), rock: C("#8a8a90"), rockDark: C("#55565c"), sand: C("#c9c2b5"),
+    trees: 0.75, pine: 0.96, pineHSL: [0.36, 0.22, 0.2], roundHues: [0.3, 0.33], roundSL: [0.3, 0.3], treeSize: 0.9 },
+  { name: "🍂 יער סתווי", amp: 0.8, steep: 1.5, terrace: 0, jag: false, snow: 999,
+    meadow: C("#a5a24a"), forest: C("#7a5a26"), rock: C("#8a7a66"), rockDark: C("#5c5044"), sand: C("#c4ad80"),
+    trees: 1, pine: 0.25, pineHSL: [0.3, 0.4, 0.14], roundHues: [0.0, 0.04, 0.08, 0.12], roundSL: [0.78, 0.42], treeSize: 1.05 }];
+const BIOME_LEN = 1600, BLEND = 380;
+const modi = (a, b) => ((a % b) + b) % b;
+function biomeAt(z) {   // [אזור נוכחי, אזור הבא, כמה עברנו אליו]
+  const p = -z / BIOME_LEN, i = Math.floor(p);
+  return [modi(i, 4), modi(i + 1, 4), smooth(1 - BLEND / BIOME_LEN, 1, p - i)];
+}
+function shapeH(x, z, B) {
   const d = Math.abs(x - valleyX(z)), w = valleyW(z);
-  const side = smooth(w * 0.45, w * 0.45 + 60 + w * 1.2, d);
-  const ridge = 1 - Math.abs(f2(x / 220 + 3, z / 220, 4) * 2 - 1);
+  const side = smooth(w * 0.45, w * 0.45 + 40 + w * B.steep, d);
+  let ridge = 1 - Math.abs(f2(x / 220 + 3, z / 220, 4) * 2 - 1);
+  if (B.jag) ridge = Math.pow(ridge, 0.5) * (0.7 + 0.6 * f2(x / 40, z / 40, 3));   // פסגות חדות
+  let h = side * (f2(x / 130, z / 130, 5) * 160 + ridge * 150 + 30) * B.amp;
+  if (B.terrace) { const k = h / B.terrace, fl = Math.floor(k); h = (fl + Math.pow(k - fl, 5)) * B.terrace; }   // מדרגות סלע
   const rocks = f2(x / 18, z / 18, 3) * 6 * side;
   const river = 4 * (1 - smooth(0, w * 0.18, d));
-  return side * (f2(x / 130, z / 130, 5) * 160 + ridge * 150 + 30) + rocks + f2(x / 25, z / 25, 2) * 2.5 + 2.2 - river;
+  return h + rocks + f2(x / 25, z / 25, 2) * 2.5 + 2.2 - river;
+}
+function terrainH(x, z) {
+  const [a, b, t] = biomeAt(z);
+  const ha = shapeH(x, z, BIOMES[a]);
+  return t > 0 ? lerp(ha, shapeH(x, z, BIOMES[b]), t) : ha;
 }
 
 // ---------- סצנה ----------
@@ -163,10 +198,9 @@ const roundGeo = new THREE.IcosahedronGeometry(2.6, 1);
   roundGeo.translate(0, 4.2, 0); roundGeo.computeVertexNormals();
 }
 const treeMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-const PINES = HIGH ? 800 : 450, ROUNDS = HIGH ? 250 : 130;
-const C = c => new THREE.Color(c);
-const cMeadow = C("#6c9a3f"), cForest = C("#2c4a28"), cRock = C("#7a7469"), cRockDark = C("#4d4a45"), cSnow = C("#f6f8fc"), cSand = C("#bba67c");
-const tmpC = new THREE.Color(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+const PINES = HIGH ? 800 : 450, ROUNDS = HIGH ? 450 : 240;
+const cSnow = C("#f6f8fc");
+const tmpC = new THREE.Color(), tmpC2 = new THREE.Color(), tmpR = new THREE.Color(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3(), tmpP = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
 
 function makeChunk() {
   const geo = new THREE.PlaneGeometry(WIDTH, LEN, HIGH ? 220 : 140, HIGH ? 24 : 16);
@@ -192,14 +226,23 @@ function buildChunk(ch, z0) {   // z0 = הקצה הקרוב; החלק נמשך �
   for (let i = 0; i < pos.count; i++) pos.setY(i, terrainH(xc + ch.baseX[i], zc + ch.baseZ[i]));
   ch.mesh.geometry.computeVertexNormals();
   const nrm = ch.mesh.geometry.attributes.normal;
+  const colorFor = (out, B, x, y, z, slope) => {
+    if (y < 2.4) out.copy(B.sand);
+    else if (y < 80) out.copy(B.meadow).lerp(B.forest, smooth(4, 35, y) * (0.7 + 0.3 * f2(x / 40, z / 40, 3)));
+    else out.copy(B.forest).lerp(B.rock, smooth(80, 140, y));
+    if (slope > 0.3 || B.terrace) {
+      tmpR.copy(B.rock).lerp(B.rockDark, f2(x / 9, z / 9, 3));
+      if (B.terrace) tmpR.offsetHSL(0, 0, (Math.sin(y / 2.2) * 0.5) * 0.06);   // פסי שכבות בסלע
+      out.lerp(tmpR, smooth(0.3, 0.55, slope));
+    }
+    const snowLine = B.snow + f2(x / 60, z / 60, 3) * 40 - (1 - slope) * 30;
+    if (y > snowLine && slope < 0.75) out.lerp(cSnow, smooth(snowLine, snowLine + 25, y));
+  };
   for (let i = 0; i < pos.count; i++) {
     const x = xc + ch.baseX[i], y = pos.getY(i), z = zc + ch.baseZ[i], slope = 1 - nrm.getY(i);
-    if (y < 2.4) tmpC.copy(cSand);
-    else if (y < 80) tmpC.copy(cMeadow).lerp(cForest, smooth(4, 35, y) * (0.7 + 0.3 * f2(x / 40, z / 40, 3)));
-    else tmpC.copy(cForest).lerp(cRock, smooth(80, 140, y));
-    if (slope > 0.3) tmpC.lerp(cRock.clone().lerp(cRockDark, f2(x / 9, z / 9, 3)), smooth(0.3, 0.55, slope));
-    const snowLine = 200 + f2(x / 60, z / 60, 3) * 40 - (1 - slope) * 30;
-    if (y > snowLine && slope < 0.7) tmpC.lerp(cSnow, smooth(snowLine, snowLine + 30, y));
+    const [a, b, t] = biomeAt(z);
+    colorFor(tmpC, BIOMES[a], x, y, z, slope);
+    if (t > 0) { colorFor(tmpC2, BIOMES[b], x, y, z, slope); tmpC.lerp(tmpC2, t); }
     col.setXYZ(i, tmpC.r, tmpC.g, tmpC.b);
   }
   pos.needsUpdate = col.needsUpdate = true;
@@ -208,17 +251,22 @@ function buildChunk(ch, z0) {   // z0 = הקצה הקרוב; החלק נמשך �
   let np = 0, nr = 0;
   const seed = Math.round(z0 / LEN) * 9973;
   for (let i = 0; i < 12000 && (np < PINES || nr < ROUNDS); i++) {
-    const x = valleyX(z0) + (h2(i, seed + 1) - 0.5) * 700, z = z0 - h2(i, seed + 2) * LEN, y = terrainH(x, z);
-    if (y < 3 || y > 125 || f2(x / 50, z / 50, 3) < 0.3) continue;
+    const x = valleyX(z0) + (h2(i, seed + 1) - 0.5) * 700, z = z0 - h2(i, seed + 2) * LEN;
+    const [ba, bb, bt] = biomeAt(z), B = BIOMES[bt < 0.5 ? ba : bb];
+    if (h2(i, seed + 7) > B.trees) continue;   // בקניון כמעט אין עצים
+    const y = terrainH(x, z);
+    if (y < 3 || y > (B.snow < 200 ? B.snow + 10 : 125) || f2(x / 50, z / 50, 3) < 0.3) continue;
     const slope = Math.abs(terrainH(x + 2, z) - terrainH(x - 2, z)) / 4 + Math.abs(terrainH(x, z + 2) - terrainH(x, z - 2)) / 4;
     if (slope > 0.95) continue;
-    const sc = 0.7 + h2(i, seed + 3) * 1.0;
+    const sc = (0.7 + h2(i, seed + 3) * 1.0) * B.treeSize;
     tmpQ.setFromAxisAngle(up, h2(i, seed + 9) * 6.28);
     tmpM.compose(tmpP.set(x, y - 0.4, z), tmpQ, tmpS.set(sc, sc * (0.85 + h2(i, seed + 4) * 0.6), sc));
-    if (y < 30 && h2(i, seed + 8) < 0.35 && nr < ROUNDS) {
-      ch.rounds.setMatrixAt(nr, tmpM); ch.rounds.setColorAt(nr, tmpC.setHSL(0.22 + h2(i, seed + 5) * 0.06, 0.5, 0.22 + h2(i, seed + 6) * 0.1)); nr++;
+    if (y < 90 && h2(i, seed + 8) > B.pine && nr < ROUNDS) {
+      const hue = B.roundHues[Math.floor(h2(i, seed + 5) * B.roundHues.length)] + (h2(i, seed + 10) - 0.5) * 0.03;
+      ch.rounds.setMatrixAt(nr, tmpM); ch.rounds.setColorAt(nr, tmpC.setHSL(hue, B.roundSL[0], B.roundSL[1] + h2(i, seed + 6) * 0.1)); nr++;
     } else if (np < PINES) {
-      ch.pines.setMatrixAt(np, tmpM); ch.pines.setColorAt(np, tmpC.setHSL(0.31 + h2(i, seed + 5) * 0.04, 0.42, 0.12 + h2(i, seed + 6) * 0.07)); np++;
+      const [ph, ps, pl] = B.pineHSL;
+      ch.pines.setMatrixAt(np, tmpM); ch.pines.setColorAt(np, tmpC.setHSL(ph + h2(i, seed + 5) * 0.04, ps, pl + h2(i, seed + 6) * 0.07)); np++;
     }
   }
   for (const [m, n] of [[ch.pines, np], [ch.rounds, nr]]) {
@@ -481,6 +529,16 @@ function crash() {   // פגיעה בהר או בגשר
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
   src.connect(low).connect(g).connect(out); src.start(t); src.stop(t + 0.8);
 }
+function magic() {   // הקשת בענן מופיעה
+  if (!audioOn()) return;
+  const t = audio.currentTime;
+  [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => {
+    const o = audio.createOscillator(), gg = audio.createGain(), st = t + i * 0.07;
+    o.type = "sine"; o.frequency.value = f;
+    gg.gain.setValueAtTime(0.0001, st); gg.gain.exponentialRampToValueAtTime(0.22, st + 0.01); gg.gain.exponentialRampToValueAtTime(0.0001, st + 0.45);
+    o.connect(gg).connect(out); o.start(st); o.stop(st + 0.5);
+  });
+}
 function ping(freq) {   // התחמקות או מעבר גשר
   if (!audioOn()) return;
   const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
@@ -508,7 +566,7 @@ document.getElementById("full").onclick = e => {
 // ---------- מצב המשחק ----------
 let state = "start", playTime = 0, overTime = 0, released = true;
 let score = 0, best = 0, lives = LIVES, streak = 0, safeTime = 0, shake = 0;
-let nextBird = 2.5, nextBridgeZ = -700;
+let nextBird = 2.5, nextBridgeZ = -700, lastBiome = null;
 const g = { x: valleyX(0), y: 45, z: 0, vx: 0, vy: 0, speed: START_SPEED };
 let fanSpeed = 0, fanAngle = 0, time = 0;
 const camPos = new THREE.Vector3(g.x, g.y + 6, g.z + 16), camLook = new THREE.Vector3();
@@ -516,7 +574,63 @@ const $ = id => document.getElementById(id);
 const hudScore = $("score"), hudStreak = $("streak"), hudLives = $("lives"), overlay = $("overlay"), card = $("card"), flash = $("flash");
 for (const s of streakData) respawnStreak(s, camPos, false);
 
+// ---------- קשת בענן ----------
+const RAINBOW = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6", "#5856d6", "#af52de"];
+let ride = null;
+function physicalFan(on) { /* שלב 5: כאן יישלח ל־micro:bit כדי להדליק את המאוורר האמיתי */ }
+function startRainbow() {
+  for (const b of birds) scene.remove(b.mesh);
+  birds = [];
+  const L = g.speed * 1.9 * RIDE_TIME, N = 90, pts = [];
+  const z0 = g.z, x0 = g.x, y0 = g.y, zEnd = z0 - L;
+  const yEnd = Math.min(CEILING - 10, Math.max(terrainH(valleyX(zEnd), zEnd) + 30, 40));
+  for (let i = 0; i <= N; i++) {   // קשת שעולה ויורדת לאורך העמק
+    const s = i / N, z = z0 - s * L, x = lerp(x0, valleyX(z), smooth(0, 0.3, s));
+    const y = Math.max(lerp(y0, yEnd, s) + 38 * Math.sin(Math.PI * s), terrainH(x, z) + 14);
+    pts.push(new THREE.Vector3(x, y, z));
+  }
+  const group = new THREE.Group();
+  RAINBOW.forEach((col, k) => {   // שבעה פסים צבעוניים זה לצד זה, כמו כביש
+    const off = (k - 3) * 1.3, pos = [], idx = [];
+    pts.forEach((p, i) => {
+      pos.push(p.x + off - 0.66, p.y - 0.6, p.z, p.x + off + 0.66, p.y - 0.6, p.z);
+      if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })));
+  });
+  scene.add(group);
+  for (const br of bridges) if (br.z < z0 && br.z > zEnd - 60) { scene.remove(br.g); br.passed = true; }
+  nextBridgeZ = Math.min(nextBridgeZ, zEnd - 400);
+  ride = { t: 0, pts, group };
+  toast("🌈 קשת בענן! מחליקים 5 שניות");
+  magic(); physicalFan(true);
+}
+function updateRide(dt) {
+  ride.t += dt;
+  const s = Math.min(1, ride.t / RIDE_TIME), f = s * (ride.pts.length - 1), i = Math.min(ride.pts.length - 2, Math.floor(f));
+  const p = ride.pts[i].clone().lerp(ride.pts[i + 1], f - i);
+  g.vy = Math.max(-25, Math.min(25, (p.y - g.y) / Math.max(dt, 0.001))); g.vx = 0;
+  g.x = p.x; g.y = p.y; g.z = p.z;
+  score += 40 * dt;
+  fanSpeed += (1 - fanSpeed) * Math.min(1, dt * 6); fanAngle += fanSpeed * 38 * dt; fanSound(fanSpeed);   // המאוורר נושב לבד
+  if (s >= 1) {
+    const grp = ride.group;
+    setTimeout(() => scene.remove(grp), 1500);
+    ride = null; streak = 0; safeTime = 1.5; g.vy = 4;
+    physicalFan(false);
+  }
+}
+
+const toastEl = document.getElementById("toast");
+let toastTimer = 0;
+function toast(text) {
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.style.opacity = 0, 2600);
+}
+
 function resetGame() {
+  if (ride) { scene.remove(ride.group); ride = null; physicalFan(false); }
   for (const b of birds) scene.remove(b.mesh);
   for (const br of bridges) scene.remove(br.g);
   birds = []; bridges = [];
@@ -542,19 +656,19 @@ function hit(kind) {
 }
 
 function spawnBirds() {
-  const d = Math.min(1, playTime / 120);   // קושי: 0 בהתחלה, 1 אחרי שתי דקות
-  const flock = Math.random() < 0.2 + d * 0.5 ? 2 + Math.floor(Math.random() * (2 + d * 3)) : 1;
-  const z = g.z - 330 - Math.random() * 60, cx = valleyX(z), w = valleyW(z);
-  const baseY = Math.min(CEILING - 5, Math.max(terrainH(cx, z) + 12, g.y + (Math.random() - 0.5) * 30));
-  const baseX = Math.random() < 0.5 ? g.x + (Math.random() - 0.5) * 20 : cx + (Math.random() - 0.5) * w * 0.8;
+  const d = Math.min(1, playTime / 90);   // קושי: 0 בהתחלה, 1 אחרי דקה וחצי
+  const flock = Math.random() < 0.35 + d * 0.45 ? 2 + Math.floor(Math.random() * (2 + d * 4)) : 1;
+  const z = g.z - 340 - Math.random() * 60, cx = valleyX(z), w = valleyW(z);
+  const baseY = Math.min(CEILING - 5, Math.max(terrainH(cx, z) + 12, g.y + (Math.random() - 0.5) * 22));
+  const baseX = Math.random() < 0.7 ? g.x + (Math.random() - 0.5) * 14 : cx + (Math.random() - 0.5) * w * 0.8;
   const kind = Math.floor(Math.random() * 3);
   for (let i = 0; i < flock; i++) {
     const mesh = makeBird(kind);
     const b = { mesh, x: baseX + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 9, y: baseY + (Math.random() - 0.5) * 8, z: z - i * 6,
-      vz: 18 + Math.random() * 10, phase: Math.random() * 6, passed: false };
+      vz: 18 + Math.random() * 10, phase: Math.random() * 6, passed: false, homing: d * 14 };
     scene.add(mesh); birds.push(b);
   }
-  nextBird = Math.max(0.55, 2.1 - d * 1.5) * (0.7 + Math.random() * 0.6);
+  nextBird = Math.max(0.4, 1.5 - d * 1.1) * (0.7 + Math.random() * 0.6);
 }
 
 let composer = null;
@@ -595,6 +709,7 @@ function update(dt) {
   }
   safeTime = Math.max(0, safeTime - dt);
   shake = Math.max(0, shake - dt);
+  if (ride && state === "play") { updateRide(dt); return; }
   const prevZ = g.z;
   g.z -= g.speed * dt;
 
@@ -621,8 +736,8 @@ function update(dt) {
   // גשרים
   while (nextBridgeZ > g.z - 1400) {
     bridges.push(makeBridge(nextBridgeZ));
-    const d = Math.min(1, playTime / 150);
-    nextBridgeZ -= (900 - d * 450) * (0.7 + Math.random() * 0.6);
+    const d = Math.min(1, playTime / 100);
+    nextBridgeZ -= (650 - d * 330) * (0.7 + Math.random() * 0.6);
   }
   for (const br of bridges) {
     if (!br.passed && prevZ >= br.z && g.z < br.z) {   // עברנו את קו הגשר בפריים הזה
@@ -641,6 +756,7 @@ function update(dt) {
     const prev = b.z - (g.z + g.speed * dt);   // מרחק יחסי לפני התזוזה בפריים הזה
     b.z += b.vz * dt;
     b.phase += dt * 9;
+    if (b.z < g.z - 50) b.x += Math.sign(g.x - b.x) * Math.min(Math.abs(g.x - b.x), b.homing * dt);   // ציפורים מסתובבות לכיוונך
     const rel = b.z - g.z;
     if (!b.passed && prev < 0 && rel >= 0) {   // הציפור חלפה על פני המצנח
       b.passed = true;
@@ -650,6 +766,7 @@ function update(dt) {
     }
   }
   birds = birds.filter(b => { if (b.z > g.z + 40) { scene.remove(b.mesh); return false; } return true; });
+  if (streak >= STREAK_GOAL && !ride && lives > 0) startRainbow();
 
   fanSpeed += ((upKey ? 1 : 0) - fanSpeed) * Math.min(1, dt * (upKey ? 6 : 2));
   fanAngle += fanSpeed * 38 * dt;
@@ -697,7 +814,11 @@ function render(dt) {
   streaks.material.opacity = 0.15 + fanSpeed * 0.15 + (g.speed - START_SPEED) / 300;
 
   hudScore.textContent = `ניקוד: ${Math.floor(score)}`;
-  hudStreak.textContent = streak >= STREAK_GOAL ? "🌈 15/15 · קשת בענן בשלב הבא!" : `🐦 ${streak}/${STREAK_GOAL}`;
+  hudStreak.textContent = ride ? "🌈 על הקשת בענן!" : `🐦 ${streak}/${STREAK_GOAL}`;
+  if (state === "play") {   // הודעה כשנכנסים לאזור נוף חדש
+    const [a, b, t] = biomeAt(g.z), now = t < 0.5 ? a : b;
+    if (now !== lastBiome) { if (lastBiome !== null) toast(BIOMES[now].name); lastBiome = now; }
+  }
   hudLives.textContent = "❤️".repeat(Math.max(0, lives)) + "🖤".repeat(LIVES - Math.max(0, lives));
   if (composer) composer.render(); else renderer.render(scene, camera);
 }
@@ -713,7 +834,8 @@ function frame(now) {
 requestAnimationFrame(frame);
 window.__game = { g, keys, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
-  hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer,
+  hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer, biomeAt,
+  set streak(v) { streak = v; }, get ride() { return ride; },
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
