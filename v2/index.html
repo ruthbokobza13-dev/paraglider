@@ -43,8 +43,8 @@
     <h1>מצנח רחיפה</h1>
     <p>רווח או ↑ · מאוורר (עולים)</p>
     <p>← → · פנייה</p>
-    <p>התחמקו מציפורים, מהרים ומגשרים · 3 לבבות</p>
-    <p>🌈 15 ציפורים ברצף = קשת בענן!</p>
+    <p>התחמקו מציפורים, מגשרים ומהרים · עברו דרך מערות ומעברים צרים · 3 לבבות</p>
+    <p>🌈 30 ציפורים ברצף = קשת בענן!</p>
     <p class="go">לחצו רווח כדי להתחיל</p>
     <small>גרסת בדיקה · שלבים 1–4</small>
   </div>
@@ -71,10 +71,10 @@ const SPEED_UP = 1.3;       // כמה המהירות עולה בכל שנייה
 const RIDE_TIME = 5;        // כמה שניות מחליקים על הקשת בענן
 const LIFT = 40, SINK = 30; // עלייה עם מאוורר, צניחה בלעדיו
 const MAX_UP = 22, MAX_DOWN = 18;
-const TURN = 85, MAX_SIDE = 46;
+const TURN = 110, MAX_SIDE = 56;
 const CEILING = 115;
 const LIVES = 3;
-const STREAK_GOAL = 15;     // ציפורים ברצף עד הקשת בענן
+const STREAK_GOAL = 30;     // ציפורים ברצף עד הקשת בענן
 
 const q = new URLSearchParams(location.search).get("q");
 const HIGH = q ? q === "high" : !matchMedia("(pointer: coarse)").matches;
@@ -90,11 +90,19 @@ function n2(x, y) {
 function f2(x, y, oct) { let s = 0, a = 1, t = 0; for (let o = 0; o < oct; o++) { s += n2(x, y) * a; t += a; a *= 0.5; x *= 2.02; y *= 2.02; } return s / t; }
 
 // העמק מתפתל (z שלילי = קדימה). מדי פעם הוא נהיה צר, וככל שמתקדמים, צר יותר
-const valleyX = z => 70 * Math.sin(z / 430) + 30 * Math.sin(z / 190 + 1);
+// מעברים צרים ומתפתלים (סלאלום): מתחילים ב־1500 מטר וחוזרים כל 2300 מטר
+const SLALOM_EVERY = 2300, SLALOM_LEN = 520;
+function slalomAt(z) {
+  const p = -z - 1500;
+  if (p < 0) return 0;
+  const q = p % SLALOM_EVERY;
+  return q < SLALOM_LEN ? smooth(0, 90, q) * (1 - smooth(SLALOM_LEN - 90, SLALOM_LEN, q)) : 0;
+}
+const valleyX = z => 70 * Math.sin(z / 430) + 30 * Math.sin(z / 190 + 1) + slalomAt(z) * 24 * Math.sin(z / 52);
 function valleyW(z) {
   const far = Math.min(1, -z / 9000);
   const pinch = smooth(0.55, 0.95, 0.5 + 0.5 * Math.sin(z / 380 + 2) * Math.sin(z / 1130));
-  return 64 - pinch * (24 + 16 * far) - far * 10;
+  return lerp(64 - pinch * (24 + 16 * far) - far * 10, 27, slalomAt(z));
 }
 // ---------- אזורי נוף: כל 1600 מטר הנוף מתחלף ----------
 const C = c => new THREE.Color(c);
@@ -441,6 +449,49 @@ function makeBridge(z) {
   return { g, z, y, x0: mid - span / 2, x1: mid + span / 2, passed: false };
 }
 
+// ---------- מערות: ההרים נסגרים, וצריך לעבור דרך פתח בסלע ----------
+let tunnels = [];
+const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+const innerMat = new THREE.MeshStandardMaterial({ color: 0x3a342e, roughness: 1, side: THREE.DoubleSide });
+function makeTunnel(zb) {
+  const d = Math.min(1, playTime / 120);
+  const depth = 90 + Math.random() * 70, rx = 21 - d * 5, ry = 15 - d * 3.5;
+  const cx = valleyX(zb - depth / 2), ground = Math.max(terrainH(cx, zb), terrainH(cx, zb - depth), 2);
+  const hx = cx + (Math.random() - 0.5) * 14;
+  const hy = Math.min(CEILING - ry - 6, ground + ry + 6 + Math.random() * 30);
+  const [ba, bb, bt] = biomeAt(zb), B = BIOMES[bt < 0.5 ? ba : bb];
+  const rockMat = new THREE.MeshStandardMaterial({ color: B.rock.clone().lerp(B.rockDark, 0.3), roughness: 0.95, flatShading: true });
+  // קיר סלע ענק על כל רוחב העמק, עם חור אליפטי
+  const shape = new THREE.Shape();
+  shape.moveTo(-800, -30); shape.lineTo(800, -30); shape.lineTo(800, 340); shape.lineTo(-800, 340); shape.lineTo(-800, -30);
+  const hole = new THREE.Path(); hole.absellipse(hx - cx, hy, rx, ry, 0, Math.PI * 2, true); shape.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 48, steps: 1 });
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(geo, [rockMat, innerMat]));
+  // סלעים סביב הפתח, כדי שייראה כמו מערה ולא כמו קיר
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2, r = 1.25 + Math.random() * 1.1;
+    const s = 4 + Math.random() * 9;
+    const rock = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 0), rockMat);
+    rock.position.set(hx - cx + Math.cos(a) * rx * r, hy + Math.sin(a) * ry * r, depth + 1 + Math.random() * 3);
+    rock.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    g.add(rock);
+  }
+  for (let z = 6; z < depth; z += 18) {   // פנסים בתוך המערה
+    const l = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), lanternMat);
+    l.position.set(hx - cx, hy + ry - 1.4, z); g.add(l);
+  }
+  g.position.set(cx, 0, zb - depth);
+  scene.add(g);
+  return { g, z0: zb, z1: zb - depth, hx, hy, rx, ry, warned: false, passed: false };
+}
+// מוצאים מקום טוב למערה: לא במעבר צר ולא בסלאלום
+function tunnelSpot(z) {
+  for (let i = 0; i < 30; i++, z -= 40) if (valleyW(z) >= 44 && slalomAt(z) === 0 && slalomAt(z - 200) === 0) return z;
+  return null;
+}
+let nextTunnelZ = -800;
+
 // ---------- פסי מהירות ----------
 const STREAKS = 140;
 const streakPos = new Float32Array(STREAKS * 6);
@@ -566,7 +617,7 @@ document.getElementById("full").onclick = e => {
 // ---------- מצב המשחק ----------
 let state = "start", playTime = 0, overTime = 0, released = true;
 let score = 0, best = 0, lives = LIVES, streak = 0, safeTime = 0, shake = 0;
-let nextBird = 2.5, nextBridgeZ = -700, lastBiome = null;
+let nextBird = 2.5, nextBridgeZ = -700, lastBiome = null, slalomWarned = false;
 const g = { x: valleyX(0), y: 45, z: 0, vx: 0, vy: 0, speed: START_SPEED };
 let fanSpeed = 0, fanAngle = 0, time = 0;
 const camPos = new THREE.Vector3(g.x, g.y + 6, g.z + 16), camLook = new THREE.Vector3();
@@ -601,7 +652,9 @@ function startRainbow() {
   });
   scene.add(group);
   for (const br of bridges) if (br.z < z0 && br.z > zEnd - 60) { scene.remove(br.g); br.passed = true; }
+  tunnels = tunnels.filter(t => { if (t.z1 < z0 + 50 && t.z0 > zEnd - 60) { scene.remove(t.g); return false; } return true; });
   nextBridgeZ = Math.min(nextBridgeZ, zEnd - 400);
+  nextTunnelZ = Math.min(nextTunnelZ, zEnd - 500);
   ride = { t: 0, pts, group };
   toast("🌈 קשת בענן! מחליקים 5 שניות");
   magic(); physicalFan(true);
@@ -633,7 +686,9 @@ function resetGame() {
   if (ride) { scene.remove(ride.group); ride = null; physicalFan(false); }
   for (const b of birds) scene.remove(b.mesh);
   for (const br of bridges) scene.remove(br.g);
-  birds = []; bridges = [];
+  for (const t of tunnels) scene.remove(t.g);
+  birds = []; bridges = []; tunnels = [];
+  nextTunnelZ = g.z - 800;
   playTime = 0; score = 0; lives = LIVES; streak = 0; safeTime = 2; g.speed = START_SPEED;
   nextBird = 2.5; nextBridgeZ = g.z - 700;
   g.y = Math.max(g.y, terrainH(g.x, g.z) + 30);
@@ -656,6 +711,7 @@ function hit(kind) {
 }
 
 function spawnBirds() {
+  if (tunnels.some(t => t.z0 < g.z && t.z1 > g.z - 520)) { nextBird = 0.5; return; }   // בלי ציפורים בתוך מערה
   const d = Math.min(1, playTime / 90);   // קושי: 0 בהתחלה, 1 אחרי דקה וחצי
   const flock = Math.random() < 0.35 + d * 0.45 ? 2 + Math.floor(Math.random() * (2 + d * 4)) : 1;
   const z = g.z - 340 - Math.random() * 60, cx = valleyX(z), w = valleyW(z);
@@ -734,11 +790,34 @@ function update(dt) {
   if (auto) { fanSpeed += ((upKey ? 1 : 0) - fanSpeed) * Math.min(1, dt * 4); fanAngle += fanSpeed * 38 * dt; fanSound(0); return; }
 
   // גשרים
+  while (nextTunnelZ > g.z - 1400) {
+    const z = tunnelSpot(nextTunnelZ);
+    if (z !== null) tunnels.push(makeTunnel(z));
+    nextTunnelZ -= 1300 + Math.random() * 900;
+  }
   while (nextBridgeZ > g.z - 1400) {
-    bridges.push(makeBridge(nextBridgeZ));
+    const nearTunnel = tunnels.some(t => Math.abs(nextBridgeZ - t.z0) < 300 || Math.abs(nextBridgeZ - t.z1) < 300);
+    if (!nearTunnel && slalomAt(nextBridgeZ) === 0) bridges.push(makeBridge(nextBridgeZ));
     const d = Math.min(1, playTime / 100);
     nextBridgeZ -= (650 - d * 330) * (0.7 + Math.random() * 0.6);
   }
+  // מערות: בפנים חייבים להישאר בתוך הפתח
+  for (const t of tunnels) {
+    const ahead = g.z - t.z0;
+    if (!t.warned && ahead > 0 && ahead < 480) { t.warned = true; toast("⚠️ מערה! כוונו אל הפתח"); }
+    if (g.z < t.z0 && g.z > t.z1) {
+      const inside = ((g.x - t.hx) / (t.rx - 6.5)) ** 2 + ((g.y + 3 - t.hy) / (t.ry - 4.5)) ** 2 <= 1;
+      if (!inside) {
+        hit("cave");
+        g.x = lerp(g.x, t.hx, 0.7); g.y = lerp(g.y, t.hy - 3, 0.7); g.vx = 0; g.vy = 0;
+      }
+    }
+    if (!t.passed && g.z < t.z1) { t.passed = true; score += 80; ping(880); }
+  }
+  tunnels = tunnels.filter(t => { if (t.z1 > g.z + 60) { scene.remove(t.g); return false; } return true; });
+  // אזהרה לפני מעבר צר
+  if (slalomAt(g.z - 350) > 0.5 && slalomAt(g.z - 200) <= 0.5 && !slalomWarned) { slalomWarned = true; toast("⚠️ מעבר צר! תמרנו"); }
+  if (slalomAt(g.z) === 0 && slalomAt(g.z - 350) === 0) slalomWarned = false;
   for (const br of bridges) {
     if (!br.passed && prevZ >= br.z && g.z < br.z) {   // עברנו את קו הגשר בפריים הזה
       br.passed = true;
@@ -835,7 +914,7 @@ requestAnimationFrame(frame);
 window.__game = { g, keys, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
   hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer, biomeAt,
-  set streak(v) { streak = v; }, get ride() { return ride; },
+  set streak(v) { streak = v; }, get ride() { return ride; }, get tunnels() { return tunnels; }, slalomAt,
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
