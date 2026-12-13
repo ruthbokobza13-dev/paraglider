@@ -46,7 +46,7 @@
     <p>🎮 הטו את השלט ימינה ושמאלה · פנייה</p>
     <p>🔴 לחצו על הכפתור · המאוורר מרים אתכם למעלה</p>
     <p style="font-size:18px;opacity:.8">(בלי שלט: רווח לעלייה, חצים לפנייה)</p>
-    <p>התחמקו מציפורים, מגשרים ומהרים · עברו דרך מערות ומעברים צרים · 3 לבבות</p>
+    <p>התחמקו מציפורים, מגשרים ומהרים · עברו במעברים צרים · 3 לבבות</p>
     <p>🌈 30 ציפורים ברצף = קשת בענן!</p>
     <p id="busy" hidden style="color:#ffb3b3">🎮 מישהו אחר משחק עכשיו עם השלט. חכו לתורכם…</p>
     <p class="go">לחצו על הכפתור כדי להתחיל</p>
@@ -81,6 +81,7 @@ const TURN = 110, MAX_SIDE = 56;
 const CEILING = 115;
 const LIVES = 3;
 const STREAK_GOAL = 30;     // ציפורים ברצף עד הקשת בענן
+const CAVES = false;        // מערות בהר (true כדי להחזיר)
 
 const q = new URLSearchParams(location.search).get("q");
 const HIGH = q ? q === "high" : !matchMedia("(pointer: coarse)").matches;
@@ -705,6 +706,7 @@ function startNet(key) {
       client.connection.on(ch => { if (!port) usbStatus.textContent = ch.current === "connected" ? "🌐 מחובר, מחכה לשלט…" : "🌐 מתחבר…"; });
       channel = client.channels.get("paraglider");
       channel.subscribe("r", m => {   // הטלפון מקבל את השלט
+        netLog.r++;
         if (port) return;
         const mm = /^T(-?\d+)([UD])$/.exec(m.data);
         if (!mm) return;
@@ -714,11 +716,13 @@ function startNet(key) {
       channel.subscribe("fan", m => { if (port && m.clientId !== myId) sendToRemote(m.data === "1" ? "FAN1" : "FAN0"); });
       channel.subscribe("hi", m => {   // מי עוד משחק עכשיו
         const [id, t] = String(m.data).split(":");
+        netLog.hi++;
         if (id === myId) return;
         peers.set(id, { t: Number(t), seen: performance.now() });
         if (port) phoneSeen = performance.now();
       });
-      setInterval(() => { if (!port && channel) channel.publish("hi", myId + ":" + joinedAt).catch(() => {}); }, 2000);
+      // רק טלפון שבאמצע משחק מודיע "אני משחק" (המחשב ומי שמחכה לא חוסמים אף אחד)
+      setInterval(() => { if (!port && channel && state === "play" && !LISTEN) channel.publish("hi", myId + ":" + joinedAt).catch(() => {}); }, 1500);
     } catch (e) { usbStatus.textContent = "בעיה בחיבור לאינטרנט"; }
   };
   s.onerror = () => usbStatus.textContent = "אין חיבור לאינטרנט";
@@ -728,10 +732,12 @@ if (typeof ABLY_KEY === "string" && /^[\w-]+\.[\w-]+:[\w-]+$/.test(ABLY_KEY)) st
 if (PHONE) usbBtn.hidden = true;
 // טלפון אחד בכל פעם: מי שנכנס ראשון משחק
 function updateBusy() {
-  if (port) { busy = false; return; }
+  if (port || state === "play") { busy = false; return; }
   const now = performance.now();
-  busy = [...peers.values()].some(p => now - p.seen < 5000 && p.t < joinedAt);
+  busy = [...peers.values()].some(p => now - p.seen < 4000);   // מישהו אחר באמצע משחק
 }
+const LISTEN = new URLSearchParams(location.search).has("listen");   // לבדיקות: רק מקשיב, לא משחק
+const netLog = { r: 0, fan: 0, hi: 0 };
 
 let smoothTilt = 0;
 const fanPressed = () => keys.has("Space") || keys.has("ArrowUp") || pointerDown || (remoteActive() && remoteDown);
@@ -935,7 +941,7 @@ function update(dt) {
   if (auto) { fanSpeed += ((upKey ? 1 : 0) - fanSpeed) * Math.min(1, dt * 4); fanAngle += fanSpeed * 38 * dt; fanSound(0); return; }
 
   // גשרים
-  while (nextTunnelZ > g.z - 1400) {
+  if (CAVES) while (nextTunnelZ > g.z - 1400) {   // מערות כבויות (CAVES = false)
     const z = tunnelSpot(nextTunnelZ);
     if (z !== null) tunnels.push(makeTunnel(z));
     nextTunnelZ -= 1300 + Math.random() * 900;
@@ -1065,7 +1071,7 @@ window.__game = { g, keys, get state() { return state; }, get score() { return s
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
   hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer, biomeAt,
   set streak(v) { streak = v; }, get ride() { return ride; }, get tunnels() { return tunnels; }, slalomAt, openPort,
-  get remote() { return { tilt: remoteTilt, down: remoteDown, active: remoteActive(), net: !!channel, port: !!port, busy, peers: peers.size }; },
+  get remote() { return { tilt: remoteTilt, down: remoteDown, active: remoteActive(), net: !!channel, port: !!port, busy, peers: peers.size, netLog }; },
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
