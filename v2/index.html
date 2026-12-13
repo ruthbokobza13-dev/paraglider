@@ -24,6 +24,7 @@
   #overlay .go { margin-top: 18px; font-size: 30px; color: #a9f5c0; }
   #overlay small { opacity: .75; }
   #bar { position: fixed; bottom: 12px; right: 12px; display: flex; gap: 8px; }
+  .pill { background: rgba(255,255,255,.85); border-radius: 8px; padding: 8px 12px; font-size: 14px; }
   button { font: inherit; font-size: 15px; padding: 8px 14px; border: 0; border-radius: 8px; background: #fff; cursor: pointer; }
   [hidden] { display: none !important; }
 </style>
@@ -41,17 +42,20 @@
 <div id="overlay">
   <div class="card" id="card">
     <h1>מצנח רחיפה</h1>
-    <p>רווח או ↑ · מאוורר (עולים)</p>
-    <p>← → · פנייה</p>
+    <p>🎮 הטו את השלט ימינה ושמאלה · פנייה</p>
+    <p>🔴 לחצו על הכפתור · המאוורר מרים אתכם למעלה</p>
+    <p style="font-size:18px;opacity:.8">(בלי שלט: רווח לעלייה, חצים לפנייה)</p>
     <p>התחמקו מציפורים, מגשרים ומהרים · עברו דרך מערות ומעברים צרים · 3 לבבות</p>
     <p>🌈 30 ציפורים ברצף = קשת בענן!</p>
-    <p class="go">לחצו רווח כדי להתחיל</p>
+    <p class="go">לחצו על הכפתור כדי להתחיל</p>
     <small>גרסת בדיקה · שלבים 1–4</small>
   </div>
 </div>
 <div id="bar">
   <button id="full">מסך מלא</button>
   <button id="sound">🔊 הפעלת צליל</button>
+  <button id="usb">🎮 חיבור micro:bit</button>
+  <span id="usbStatus" class="pill">אפשר לשחק גם עם רווח וחצים</span>
 </div>
 
 <script type="module">
@@ -607,8 +611,82 @@ addEventListener("keyup", e => keys.delete(e.code));
 addEventListener("blur", () => { keys.clear(); pointerDown = false; });
 renderer.domElement.addEventListener("pointerdown", () => pointerDown = true);
 addEventListener("pointerup", () => pointerDown = false);
-const fanPressed = () => keys.has("Space") || keys.has("ArrowUp") || pointerDown;
-const steering = () => (keys.has("ArrowRight") || keys.has("KeyD") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("KeyA") ? 1 : 0);
+// ---------- השלט: micro:bit שמחובר למחשב בכבל USB (המקלט) ----------
+// כל הודעה: glider:T<הטיה במעלות><U=כפתור לחוץ / D=משוחרר>, למשל glider:T-12U
+const REMOTE_MAX_TILT = 40, DEAD_ZONE = 0.12;
+let remoteTilt = 0, remoteDown = false, lastRemote = -1e9, port = null, serialWriter = null;
+const usbBtn = document.getElementById("usb"), usbStatus = document.getElementById("usbStatus");
+const remoteActive = () => performance.now() - lastRemote < 600;
+
+async function openPort(p) {
+  if (port) return;
+  port = p;
+  try {
+    await p.open({ baudRate: 115200, bufferSize: 16 });   // חוצץ קטן = בלי איחור
+  } catch (err) {
+    port = null;
+    usbStatus.textContent = "לא הצלחתי להתחבר. סגרו לשוניות אחרות ו־MakeCode, נתקו וחברו";
+    return;
+  }
+  usbBtn.hidden = true;
+  usbStatus.textContent = "🎮 מחובר, מחכה לשלט…";
+  serialWriter = p.writable.getWriter();
+  const decoder = new TextDecoder(), reader = p.readable.getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        const m = line.trim().match(/^glider:T(-?\d+)([UD])$/);
+        if (!m) continue;
+        remoteTilt = Math.max(-1, Math.min(1, Number(m[1]) / REMOTE_MAX_TILT));
+        remoteDown = m[2] === "U";
+        lastRemote = performance.now();
+        usbStatus.textContent = remoteDown ? "🎮 שלט מחובר · כפתור לחוץ" : "🎮 שלט מחובר";
+      }
+    }
+  } catch (err) {
+    // הכבל נותק
+  } finally {
+    reader.releaseLock();
+    try { serialWriter.releaseLock(); } catch (err) {}
+    serialWriter = null;
+    try { await p.close(); } catch (err) {}
+    port = null; remoteDown = false;
+    usbBtn.hidden = false;
+    usbStatus.textContent = "ה־micro:bit נותק";
+  }
+}
+function sendToRemote(text) {
+  if (serialWriter) serialWriter.write(new TextEncoder().encode(text + "\n")).catch(() => {});
+}
+if ("serial" in navigator) {
+  usbBtn.onclick = async () => {
+    usbBtn.blur();
+    try { openPort(await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0d28 }] })); } catch (err) {}
+  };
+  navigator.serial.getPorts().then(ports => { if (ports[0]) openPort(ports[0]); });
+  navigator.serial.addEventListener("connect", e => openPort(e.target));
+} else {
+  usbBtn.hidden = true;
+  usbStatus.textContent = "כדי לחבר micro:bit צריך Chrome או Edge במחשב";
+}
+
+let smoothTilt = 0;
+const fanPressed = () => keys.has("Space") || keys.has("ArrowUp") || pointerDown || (remoteActive() && remoteDown);
+function steering() {
+  const k = (keys.has("ArrowRight") || keys.has("KeyD") ? 1 : 0) - (keys.has("ArrowLeft") || keys.has("KeyA") ? 1 : 0);
+  if (k) return k;
+  if (!remoteActive()) return 0;
+  // הטיה: אזור מת קטן באמצע, ואז פנייה הדרגתית
+  const t = Math.abs(remoteTilt) < DEAD_ZONE ? 0 : Math.sign(remoteTilt) * (Math.abs(remoteTilt) - DEAD_ZONE) / (1 - DEAD_ZONE);
+  smoothTilt += (t - smoothTilt) * 0.35;
+  return smoothTilt;
+}
 document.getElementById("full").onclick = e => {
   e.target.blur();
   if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
@@ -628,7 +706,13 @@ for (const s of streakData) respawnStreak(s, camPos, false);
 // ---------- קשת בענן ----------
 const RAINBOW = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6", "#5856d6", "#af52de"];
 let ride = null;
-function physicalFan(on) { /* שלב 5: כאן יישלח ל־micro:bit כדי להדליק את המאוורר האמיתי */ }
+// המאוורר האמיתי: המשחק שולח "FAN1" שוב ושוב בזמן הקשת (השלט מכבה לבד אם ההודעות מפסיקות)
+let fanTimer = 0;
+function physicalFan(on) {
+  clearInterval(fanTimer);
+  if (on) { sendToRemote("FAN1"); fanTimer = setInterval(() => sendToRemote("FAN1"), 300); }
+  else sendToRemote("FAN0");
+}
 function startRainbow() {
   for (const b of birds) scene.remove(b.mesh);
   birds = [];
@@ -896,7 +980,7 @@ function render(dt) {
   hudStreak.textContent = ride ? "🌈 על הקשת בענן!" : `🐦 ${streak}/${STREAK_GOAL}`;
   if (state === "play") {   // הודעה כשנכנסים לאזור נוף חדש
     const [a, b, t] = biomeAt(g.z), now = t < 0.5 ? a : b;
-    if (now !== lastBiome) { if (lastBiome !== null) toast(BIOMES[now].name); lastBiome = now; }
+    lastBiome = now;   // (בלי הודעה על שם האזור)
   }
   hudLives.textContent = "❤️".repeat(Math.max(0, lives)) + "🖤".repeat(LIVES - Math.max(0, lives));
   if (composer) composer.render(); else renderer.render(scene, camera);
@@ -914,7 +998,7 @@ requestAnimationFrame(frame);
 window.__game = { g, keys, get state() { return state; }, get score() { return score; }, get lives() { return lives; },
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
   hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer, biomeAt,
-  set streak(v) { streak = v; }, get ride() { return ride; }, get tunnels() { return tunnels; }, slalomAt,
+  set streak(v) { streak = v; }, get ride() { return ride; }, get tunnels() { return tunnels; }, slalomAt, openPort,
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
