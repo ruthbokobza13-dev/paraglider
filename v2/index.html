@@ -28,6 +28,7 @@
   button { font: inherit; font-size: 15px; padding: 8px 14px; border: 0; border-radius: 8px; background: #fff; cursor: pointer; }
   [hidden] { display: none !important; }
 </style>
+<script src="../config.js"></script>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
@@ -47,6 +48,7 @@
     <p style="font-size:18px;opacity:.8">(בלי שלט: רווח לעלייה, חצים לפנייה)</p>
     <p>התחמקו מציפורים, מגשרים ומהרים · עברו דרך מערות ומעברים צרים · 3 לבבות</p>
     <p>🌈 30 ציפורים ברצף = קשת בענן!</p>
+    <p id="busy" hidden style="color:#ffb3b3">🎮 מישהו אחר משחק עכשיו עם השלט. חכו לתורכם…</p>
     <p class="go">לחצו על הכפתור כדי להתחיל</p>
     <small>גרסת בדיקה · שלבים 1–4</small>
   </div>
@@ -646,7 +648,8 @@ async function openPort(p) {
         remoteTilt = Math.max(-1, Math.min(1, Number(m[1]) / REMOTE_MAX_TILT));
         remoteDown = m[2] === "U";
         lastRemote = performance.now();
-        usbStatus.textContent = remoteDown ? "🎮 שלט מחובר · כפתור לחוץ" : "🎮 שלט מחובר";
+        usbStatus.textContent = (remoteDown ? "🎮 שלט מחובר · כפתור לחוץ" : "🎮 שלט מחובר") + (channel ? " · 🌐 שולח לטלפון" : "");
+        netSendRemote();
       }
     }
   } catch (err) {
@@ -674,6 +677,60 @@ if ("serial" in navigator) {
 } else {
   usbBtn.hidden = true;
   usbStatus.textContent = "כדי לחבר micro:bit צריך Chrome או Edge במחשב";
+}
+
+// ---------- טלפון ↔ מחשב דרך Ably ----------
+// המחשב (עם ה־micro:bit) שולח את ההטיה והכפתור. הטלפון מקבל ומשחק, ובזמן הקשת מבקש מאוורר.
+const PHONE = matchMedia("(pointer: coarse)").matches;
+let channel = null, lastSent = "", lastSentAt = 0, phoneSeen = -1e9, busy = false;
+const peers = new Map();
+const joinedAt = Date.now();
+const myId = (() => {
+  const fresh = "p" + Math.random().toString(36).slice(2, 10);
+  try { const id = localStorage.getItem("gliderId") || fresh; localStorage.setItem("gliderId", id); return id; } catch (e) { return fresh; }
+})();
+function netSendRemote() {   // מחשב → טלפון: לכל היותר 20 בשנייה, ותזכורת כל 0.3 שנייה
+  if (!channel || !port || !remoteActive()) return;
+  const msg = "T" + Math.round(remoteTilt * REMOTE_MAX_TILT) + (remoteDown ? "U" : "D"), now = performance.now();
+  if (now - lastSentAt < 45 || (msg === lastSent && now - lastSentAt < 300)) return;
+  lastSent = msg; lastSentAt = now;
+  channel.publish("r", msg).catch(() => {});
+}
+function startNet(key) {
+  const s = document.createElement("script");
+  s.src = "https://cdn.ably.com/lib/ably.min-3.js";
+  s.onload = () => {
+    try {
+      const client = AblyPubSub.createClient({ key, clientId: myId });
+      client.connection.on(ch => { if (!port) usbStatus.textContent = ch.current === "connected" ? "🌐 מחובר, מחכה לשלט…" : "🌐 מתחבר…"; });
+      channel = client.channels.get("paraglider");
+      channel.subscribe("r", m => {   // הטלפון מקבל את השלט
+        if (port) return;
+        const mm = /^T(-?\d+)([UD])$/.exec(m.data);
+        if (!mm) return;
+        remoteTilt = Math.max(-1, Math.min(1, Number(mm[1]) / REMOTE_MAX_TILT));
+        remoteDown = mm[2] === "U"; lastRemote = performance.now();
+      });
+      channel.subscribe("fan", m => { if (port && m.clientId !== myId) sendToRemote(m.data === "1" ? "FAN1" : "FAN0"); });
+      channel.subscribe("hi", m => {   // מי עוד משחק עכשיו
+        const [id, t] = String(m.data).split(":");
+        if (id === myId) return;
+        peers.set(id, { t: Number(t), seen: performance.now() });
+        if (port) phoneSeen = performance.now();
+      });
+      setInterval(() => { if (!port && channel) channel.publish("hi", myId + ":" + joinedAt).catch(() => {}); }, 2000);
+    } catch (e) { usbStatus.textContent = "בעיה בחיבור לאינטרנט"; }
+  };
+  s.onerror = () => usbStatus.textContent = "אין חיבור לאינטרנט";
+  document.head.appendChild(s);
+}
+if (typeof ABLY_KEY === "string" && /^[\w-]+\.[\w-]+:[\w-]+$/.test(ABLY_KEY)) startNet(ABLY_KEY);
+if (PHONE) usbBtn.hidden = true;
+// טלפון אחד בכל פעם: מי שנכנס ראשון משחק
+function updateBusy() {
+  if (port) { busy = false; return; }
+  const now = performance.now();
+  busy = [...peers.values()].some(p => now - p.seen < 5000 && p.t < joinedAt);
 }
 
 let smoothTilt = 0;
@@ -708,10 +765,14 @@ const RAINBOW = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6", "#5856d6
 let ride = null;
 // המאוורר האמיתי: המשחק שולח "FAN1" שוב ושוב בזמן הקשת (השלט מכבה לבד אם ההודעות מפסיקות)
 let fanTimer = 0;
+function fanSignal(on) {
+  if (port) { if (performance.now() - phoneSeen > 5000) sendToRemote(on ? "FAN1" : "FAN0"); }   // כשטלפון משחק, הוא זה שמחליט
+  else if (channel) channel.publish("fan", on ? "1" : "0").catch(() => {});
+}
 function physicalFan(on) {
   clearInterval(fanTimer);
-  if (on) { sendToRemote("FAN1"); fanTimer = setInterval(() => sendToRemote("FAN1"), 300); }
-  else sendToRemote("FAN0");
+  fanSignal(on);
+  if (on) fanTimer = setInterval(() => fanSignal(true), 300);
 }
 function startRainbow() {
   for (const b of birds) scene.remove(b.mesh);
@@ -829,7 +890,7 @@ function update(dt) {
   if (state !== "play") {
     overTime += dt;
     if (!upKey) released = true;
-    else if (released && (state === "start" || overTime > 2)) {
+    else if (released && !busy && (state === "start" || overTime > 2)) {
       if (state === "over") resetGame();
       state = "play"; overlay.hidden = true;
       hudScore.hidden = hudStreak.hidden = hudLives.hidden = false;
@@ -976,6 +1037,11 @@ function render(dt) {
   streakGeo.attributes.position.needsUpdate = true;
   streaks.material.opacity = 0.15 + fanSpeed * 0.15 + (g.speed - START_SPEED) / 300;
 
+  netSendRemote();   // תזכורת לטלפון גם כשהשלט לא זז
+  updateBusy();
+  const busyEl = document.getElementById("busy");
+  if (busyEl) busyEl.hidden = !busy;
+  if (!port && channel) usbStatus.textContent = remoteActive() ? (remoteDown ? "🌐 🎮 מחובר לשלט · כפתור לחוץ" : "🌐 🎮 מחובר לשלט") : "🌐 מחובר, מחכה לשלט…";
   hudScore.textContent = `ניקוד: ${Math.floor(score)}`;
   hudStreak.textContent = ride ? "🌈 על הקשת בענן!" : `🐦 ${streak}/${STREAK_GOAL}`;
   if (state === "play") {   // הודעה כשנכנסים לאזור נוף חדש
@@ -999,6 +1065,7 @@ window.__game = { g, keys, get state() { return state; }, get score() { return s
   get streak() { return streak; }, get birds() { return birds; }, get bridges() { return bridges; }, set safe(v) { safeTime = v; },
   hitLog, terrainH, valleyX, valleyW, scene, chunks, clouds, renderer, biomeAt,
   set streak(v) { streak = v; }, get ride() { return ride; }, get tunnels() { return tunnels; }, slalomAt, openPort,
+  get remote() { return { tilt: remoteTilt, down: remoteDown, active: remoteActive(), net: !!channel, port: !!port, busy, peers: peers.size }; },
   step(dt) { time += dt; update(dt); render(dt); } };   // לבדיקות
 </script>
 </body>
