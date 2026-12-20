@@ -193,7 +193,43 @@ async function analyze(img) {
   for (let i = 0; i < SN * SN; i++) {
     seg[i * 4] = person[i] * 255; seg[i * 4 + 1] = hair[i] * 255; seg[i * 4 + 2] = Math.min(1, a[i]) * 255; seg[i * 4 + 3] = skin[i] * 255;
   }
+  findStrands(hair);
   upload();
+}
+
+// ---------- קווצות שיער מצוירות: מתחילות בקצה השיער ועפות ברוח ----------
+let strands = [];
+function findStrands(hair) {
+  strands = [];
+  const px = photo.getContext("2d").getImageData(0, 0, W, H).data;
+  const hairAt = (u, v) => { const x = Math.floor(u * SN), y = Math.floor(v * SN); return x < 0 || y < 0 || x >= SN || y >= SN ? 0 : hair[y * SN + x]; };
+  for (let deg = -190; deg <= 10; deg += 3) {   // קשת עליונה וצדדים של הראש
+    const th = deg * Math.PI / 180, dx = Math.cos(th) * face[2], dy = Math.sin(th) * face[3];
+    let edge = null;
+    for (let k = 0.6; k < 2.4; k += 0.03) if (hairAt(face[0] + dx * k, face[1] + dy * k) > 0.45) edge = k;
+    if (edge === null) continue;
+    const u = face[0] + dx * edge, v = face[1] + dy * edge;
+    const iu = face[0] + dx * (edge - 0.12), iv = face[1] + dy * (edge - 0.12);   // צבע מעט פנימה
+    const pi = (Math.min(H - 1, Math.max(0, Math.round(iv * H))) * W + Math.min(W - 1, Math.max(0, Math.round(iu * W)))) * 4;
+    for (let n = 0; n < 3; n++) strands.push({ u, v, side: Math.cos(th), up: Math.sin(th) < 0.1,
+      col: `rgba(${px[pi]},${px[pi + 1]},${px[pi + 2]},0.9)`, len: 0.5 + Math.random(), ph: Math.random() * 6, w: 1.5 + Math.random() * 2 });
+  }
+}
+function drawStrands(I) {
+  if (I < 0.05) return;
+  f.lineCap = "round";
+  for (const s of strands) {
+    const x = s.u * W, y = s.v * H;
+    // אותו כיוון כמו בשיער: למעלה ולאחור, ובצדדים החוצה
+    let dx = s.side * 0.55, dy = -1;
+    if (!s.up) { dx = Math.sign(s.side || 1); dy = -0.35; }
+    const n = Math.hypot(dx, dy); dx /= n; dy /= n;
+    const L = (30 + s.len * 90) * I, wob = Math.sin(t * 22 + s.ph) * L * 0.35;
+    f.strokeStyle = s.col; f.lineWidth = s.w;
+    f.beginPath(); f.moveTo(x, y);
+    f.quadraticCurveTo(x + dx * L * 0.5 - dy * wob, y + dy * L * 0.5 + dx * wob, x + dx * L - dy * wob * 0.4, y + dy * L + dx * wob * 0.4);
+    f.stroke();
+  }
 }
 
 // ---------- WebGL: האדם (עם הרוח) מעל הרקע הזז ----------
@@ -211,43 +247,43 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + vec2(1., 1.)), f.x), f.y); }
 vec2 squint(vec2 p, vec4 e){
   vec2 q = (p - e.xy) / vec2(e.z * 1.1, e.w * 2.2); float w = exp(-dot(q, q) * 1.6);
-  return vec2(0., -(p.y - e.y) * w * 1.2 * I);
+  return vec2(0., -(p.y - e.y) * w * 0.7 * I);
 }
 void main(){
   vec2 c = face.xy, r = face.zw;
-  // הראש רועד ונדחף מעט אחורה (נראה קטן יותר)
-  vec2 p = c + (uv + jitter - c) * (1. + 0.07 * I);
+  vec2 p = uv + jitter;               // רעד קטן של כל הראש
   vec2 q = (p - c) / r; float rr = length(q);
-  vec2 dir = rr > 1e-4 ? q / rr : vec2(0.);
-  vec2 d = vec2(0.);
-  // 1. העור נמשך לאחור (מהמרכז אל שולי הפנים)
-  d += dir * r * smoothstep(1.4, 0.2, rr) * rr * 0.14 * I;
-  // 2. גלים שרצים על הלחיים אל עבר האוזניים
-  float cheek = smoothstep(1.15, 0.55, rr) * smoothstep(0.12, 0.5, abs(q.x)) * smoothstep(-0.45, 0.15, q.y);
-  d += dir * r * cheek * sin(rr * 26. - t * 40.) * 0.06 * I;
-  // 3. שפתיים מתנפנפות ונמשכות לצדדים
-  vec2 mq = (p - mouth.xy) / vec2(mouth.z * 0.85, mouth.z * 0.5); float mw = exp(-dot(mq, mq) * 1.8);
-  d.y += sin(t * 52. + p.x * 110.) * mw * 0.018 * I;
-  d.x += (p.x - mouth.x) * mw * 0.5 * I;
-  // 4. עיניים מצטמצמות
-  d += squint(p, eyeL) + squint(p, eyeR);
-  // 5. רטט קטן בכל העור
-  d += (vec2(vn(p * 16. + t * 9.), vn(p * 16. - t * 9. + 9.)) - .5) * 0.006 * I * smoothstep(1.3, 0., rr);
-  // 6. שיער: זורם לאחור ולמעלה בקווצות, ונמתח החוצה
   vec4 s0 = texture2D(seg, p);
-  float hairPull = s0.b * smoothstep(0.7, 1.0, rr);
-  vec2 hd = normalize((p - c) * vec2(aspect, 1.) + vec2(0., -0.35)); hd.x /= aspect;
-  float ang = atan(q.y, q.x);
-  float strand = 0.45 + 1.1 * vn(vec2(ang * 22., t * 2.5)) + 0.35 * sin(t * 18. + ang * 40.);   // קווצות באורכים שונים
-  d += hd * hairPull * 0.24 * I * strand;
-  vec2 s = p - d;
-  // טשטוש תנועה לאורך זרימת השיער
+  float skinHere = s0.a;
+  vec2 d = vec2(0.);
+  // --- הפנים: שינויים קטנים ואמינים בלבד, כדי שתמיד יזהו ---
+  // עיניים מצטמצמות
+  d += squint(p, eyeL) + squint(p, eyeR);
+  // שפתיים רועדות
+  vec2 mq = (p - mouth.xy) / vec2(mouth.z * 0.8, mouth.z * 0.45); float mw = exp(-dot(mq, mq) * 2.);
+  d.y += sin(t * 55. + p.x * 120.) * mw * 0.005 * I;
+  d.x += (p.x - mouth.x) * mw * 0.12 * I;
+  // הלחיים רוטטות רק בקצה הפנים, ליד הלסת
+  float jaw = smoothstep(0.7, 0.95, rr) * smoothstep(1.15, 0.95, rr) * smoothstep(-0.2, 0.3, q.y);
+  d.x += sin(t * 46. + q.y * 30.) * jaw * 0.006 * I;
+  // --- השיער בלבד: זורם למעלה ולאחור, ולצדדים ---
+  float side = clamp(q.x, -1.5, 1.5);
+  vec2 hd = normalize(vec2(side * 0.55 / aspect, -1.0));
+  if (q.y > -0.1) hd = normalize(vec2(sign(q.x) * 1.0 / aspect, -0.35));   // שיער בצדדים עף החוצה
+  float strand = 0.5 + 0.9 * vn(vec2(atan(q.y, q.x) * 26., t * 3.)) + 0.25 * sin(t * 20. + p.x * 90.);
+  float pull = s0.b * (1. - skinHere) * smoothstep(0.55, 0.95, rr) * 0.13 * I * strand;
+  vec2 s = p - d - hd * pull;
   vec4 sc = texture2D(seg, s);
+  if (sc.a > 0.5 && pull > 0.0) { s = p - d; sc = texture2D(seg, s); }   // לא מושכים עור אל השיער
+  // --- הבגדים מתנפנפים קצת ---
+  float cloth = step(c.y + r.y * 1.1, p.y) * (1. - sc.g) * (1. - sc.a);
+  s.x += sin(t * 30. + p.y * 60.) * cloth * 0.004 * I;
+  // טשטוש תנועה רק בשיער
   float hs = sc.g * I;
   vec3 col = vec3(0.);
-  for (int k = 0; k < 6; k++) col += texture2D(img, clamp(s - hd * float(k) * 0.010 * hs, vec2(0.002), vec2(0.998))).rgb;
+  for (int k = 0; k < 6; k++) col += texture2D(img, clamp(s + hd * float(k) * 0.006 * hs, vec2(0.002), vec2(0.998))).rgb;
   col /= 6.;
-  float person = smoothstep(0.35, 0.65, sc.r) * step(0.001, s.x) * step(s.x, 0.999) * step(0.001, s.y) * step(s.y, 0.999);
+  float person = smoothstep(0.35, 0.65, max(sc.r, s0.r * skinHere)) * step(0.001, s.x) * step(s.x, 0.999) * step(0.001, s.y) * step(s.y, 0.999);
   vec3 back = texture2D(bg, uv).rgb;
   gl_FragColor = vec4(mix(back, col, person), 1.);
 }`;
@@ -335,6 +371,7 @@ const fx = $("fx"), f = fx.getContext("2d"); fx.width = W; fx.height = H;
 let flyers = [], tears = [];
 function drawFx(I, dt) {
   f.clearRect(0, 0, W, H);
+  drawStrands(I);
   if (I > 0.08 && Math.random() < dt * (2 + I * 10)) {   // חפץ חדש מגיע מהעומק
     const a = Math.random() * Math.PI * 2;
     flyers.push({ e: scene.items[Math.floor(Math.random() * scene.items.length)], a, z: 0, spin: (Math.random() - 0.5) * 12, rot: 0 });
@@ -419,7 +456,7 @@ $("saveBtn").onclick = async () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
 
-window.__wind = { photo, analyze, show, pickScene, resetWind, seg, upload, get I() { return I; }, get found() { return found; }, setHold, loadModels,
+window.__wind = { photo, analyze, show, pickScene, resetWind, seg, upload, findStrands, get I() { return I; }, get found() { return found; }, setHold, loadModels,
   setScene(i) { scene = SCENES[i]; $("scene").textContent = scene.title; } };
 </script>
 </body>
