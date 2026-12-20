@@ -13,12 +13,11 @@
   .big { font: inherit; font-size: 24px; font-weight: bold; padding: 16px 34px; border: 0; border-radius: 40px; background: #ffd23f; color: #1d2b3a; cursor: pointer; }
   .small { font: inherit; font-size: 17px; padding: 10px 18px; border: 0; border-radius: 22px; background: rgba(255,255,255,.9); color: #1d2b3a; cursor: pointer; }
   .stage { position: relative; width: min(94vw, 60vh); aspect-ratio: 3 / 4; border-radius: 22px; overflow: hidden; background: #000; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
-  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  #video { transform: scaleX(-1); }
-  .guide { position: absolute; left: 50%; top: 42%; width: 52%; height: 52%; transform: translate(-50%, -50%); border: 4px dashed rgba(255,255,255,.75); border-radius: 50%; pointer-events: none; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .msg { font-size: 21px; font-weight: bold; text-shadow: 0 2px 6px rgba(0,0,0,.6); }
   #scene { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.45); padding: 6px 14px; border-radius: 14px;
            font-size: 18px; font-weight: bold; white-space: nowrap; pointer-events: none; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .4s; }
   #windBtn { width: 120px; height: 120px; border-radius: 50%; border: 0; font: inherit; font-size: 21px; font-weight: bold; color: #fff;
              background: radial-gradient(circle at 35% 30%, #ff6b6b, #c0392b); box-shadow: 0 8px 0 #7d241b, 0 12px 20px rgba(0,0,0,.5);
              touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
@@ -26,47 +25,47 @@
   .meter { width: min(94vw, 60vh); height: 12px; border-radius: 6px; background: rgba(255,255,255,.2); overflow: hidden; }
   .meter div { height: 100%; width: 0; background: linear-gradient(90deg, #7fd3ff, #ffd23f, #ff4d4d); }
   .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  #shot { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  #shot img { width: min(90vw, 58vh); border-radius: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
 
 <div class="screen" id="sIntro">
   <h1>🌬️ מבחן הרוח</h1>
-  <p>צלמו סלפי, ותראו מה הרוח עושה לכם!</p>
+  <p>עמדו מול המצלמה, והרגישו את הרוח!</p>
   <button class="big" id="startBtn">📸 התחילו</button>
-  <p style="font-size:15px;opacity:.7">🔒 התמונה נשארת רק בטלפון שלכם. היא לא נשמרת ולא נשלחת לשום מקום.</p>
+  <p style="font-size:15px;opacity:.7">🔒 המצלמה נשארת רק בטלפון שלכם. שום תמונה לא נשלחת לשום מקום.</p>
 </div>
 
-<div class="screen" id="sCam" hidden>
-  <p class="msg">📸 צלמו סלפי! שימו את הפנים בתוך העיגול</p>
-  <div class="stage"><video id="video" playsinline muted autoplay></video><div class="guide"></div></div>
-  <button class="big" id="shotBtn">📸 צלמו</button>
-  <p id="camErr" hidden style="color:#ffb3b3"></p>
-</div>
-
-<div class="screen" id="sWind" hidden>
-  <p class="msg" id="windMsg">🌬️ כוונו את המאוורר על הפנים ולחצו על הכפתור!</p>
-  <div class="stage"><canvas id="gl"></canvas><canvas id="fx"></canvas><div id="scene"></div></div>
+<div class="screen" id="sLive" hidden>
+  <p class="msg" id="msg">⏳ מכינים את המצלמה…</p>
+  <div class="stage"><canvas id="gl"></canvas><canvas id="fx"></canvas><div id="scene"></div><div id="flash"></div></div>
   <div class="meter"><div id="meter"></div></div>
   <button id="windBtn">🌬️<br>החזיקו</button>
   <div class="row">
+    <button class="small" id="snapBtn">📸 צלמו עכשיו</button>
+    <button class="small" id="sceneBtn">🎲 רקע אחר</button>
+  </div>
+</div>
+
+<div id="shot" hidden>
+  <p class="msg">📸 הרגע הכי סוער שלכם!</p>
+  <img id="shotImg" alt="">
+  <div class="row">
     <button class="small" id="saveBtn">📥 שמרו תמונה</button>
-    <button class="small" id="againBtn">🔄 סלפי חדש</button>
+    <button class="small" id="closeShot">↩️ חזרה</button>
   </div>
 </div>
 
 <script type="module">
 // ---------- הגדרות שאפשר לשנות ----------
-const RAMP_SECONDS = 4;     // כמה שניות של לחיצה עד שהרוח בשיא
-const MAX = 1;              // עוצמה מקסימלית (0 עד 1)
-
+const RAMP_SECONDS = 3;     // כמה שניות של לחיצה עד שהאפקטים בשיא
 const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const $ = id => document.getElementById(id);
-const show = id => { for (const s of ["sIntro", "sCam", "sWind"]) $(s).hidden = s !== id; };
-const W = 720, H = 960;            // התמונה (3:4)
-const BW = 360, BH = 480;          // הרקע הזז (חצי רזולוציה, ממילא מטושטש ממהירות)
+const W = 720, H = 960;            // תצוגה עומדת 3:4
+const BW = 360, BH = 480;          // הרקע הזז
 
-// ---------- רקעים: בכל סלפי הגרלה ----------
 const SCENES = [
   { id: "car", title: "🚗 אתם בחלון של מכונית!", items: ["🍃", "🍂", "🍃"] },
   { id: "sky", title: "🪂 אתם במצנח רחיפה!", items: ["☁️", "🐦", "☁️"] },
@@ -79,213 +78,52 @@ function pickScene() {
   lastScene = i; scene = SCENES[i]; $("scene").textContent = scene.title;
 }
 
-// ---------- זיהוי פנים, שיער וגוף (רץ בתוך הטלפון) ----------
-let faceLandmarker = null, segmenter = null, modelsPromise = null;
-function loadModels() {
-  if (modelsPromise) return modelsPromise;
-  modelsPromise = (async () => {
-    const { FilesetResolver, FaceLandmarker, ImageSegmenter } = await import(MP);
-    const files = await FilesetResolver.forVisionTasks(MP + "/wasm");
-    faceLandmarker = await FaceLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
-      runningMode: "IMAGE", numFaces: 1 });
-    try {   // רקע, שיער, עור, בגדים
-      segmenter = await ImageSegmenter.createFromOptions(files, {
-        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite" },
-        runningMode: "IMAGE", outputConfidenceMasks: true, outputCategoryMask: false });
-    } catch (e) { console.warn("segmenter:", e); }
-  })();
-  return modelsPromise;
+// ---------- זיהוי האדם בכל פריים (רץ בתוך הטלפון) ----------
+let segmenter = null;
+async function loadSegmenter() {
+  const { FilesetResolver, ImageSegmenter } = await import(MP);
+  const files = await FilesetResolver.forVisionTasks(MP + "/wasm");
+  const make = delegate => ImageSegmenter.createFromOptions(files, {
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite", delegate },
+    runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false });
+  try { segmenter = await make("GPU"); } catch (e) { segmenter = await make("CPU"); }
 }
 
-// ---------- מצלמה ----------
-let stream = null;
-const video = $("video");
-async function openCamera() {
-  show("sCam"); $("camErr").hidden = true;
+// ---------- מצלמה חיה ----------
+const video = document.createElement("video");
+video.playsInline = true; video.muted = true; video.autoplay = true;
+$("startBtn").onclick = async () => {
+  $("sIntro").hidden = true; $("sLive").hidden = false;
+  pickScene();
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 960 }, height: { ideal: 1280 } }, audio: false });
     video.srcObject = stream; await video.play();
-  } catch (e) {
-    $("camErr").textContent = "אין גישה למצלמה. אשרו גישה בהגדרות הדפדפן ונסו שוב."; $("camErr").hidden = false;
-  }
-}
-function stopCamera() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; }
-$("startBtn").onclick = () => { loadModels(); openCamera(); };
-$("againBtn").onclick = () => openCamera();
-
-const photo = document.createElement("canvas"); photo.width = W; photo.height = H;
-$("shotBtn").onclick = async () => {
-  if (!video.videoWidth) return;
-  const pc = photo.getContext("2d");
-  const vw = video.videoWidth, vh = video.videoHeight, want = W / H;
-  let sw = vw, sh = vw / want; if (sh > vh) { sh = vh; sw = vh * want; }
-  pc.save(); pc.translate(W, 0); pc.scale(-1, 1);
-  pc.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
-  pc.restore();
-  stopCamera();
-  resetWind(); pickScene(); show("sWind");
-  $("windMsg").textContent = "⏳ מזהה פנים ושיער…";
-  await analyze(photo);
-  $("windMsg").textContent = found ? "🌬️ כוונו את המאוורר על הפנים ולחצו על הכפתור!" : "😅 לא מצאנו פנים, אבל אפשר לנסות. לחצו על הכפתור!";
+  } catch (e) { $("msg").textContent = "אין גישה למצלמה. אשרו גישה בהגדרות הדפדפן ונסו שוב."; return; }
+  $("msg").textContent = "⏳ טוען זיהוי…";
+  try { await loadSegmenter(); } catch (e) { console.warn(e); }
+  $("msg").textContent = "🌬️ כוונו את המאוורר על הפנים ולחצו על הכפתור!";
 };
+$("sceneBtn").onclick = () => { pickScene(); flyers = []; };
 
-// ---------- ניתוח התמונה ----------
-let found = false, face = [0.5, 0.42, 0.2, 0.24], eyeL = [0.42, 0.38, 0.06, 0.02], eyeR = [0.58, 0.38, 0.06, 0.02],
-    mouth = [0.5, 0.55, 0.1, 0.03], tearL = [0.36, 0.38], tearR = [0.64, 0.38];
-const SN = 128;
-const seg = new Uint8Array(SN * SN * 4);   // R=גוף, G=שיער, B=השפעת שיער (מורחבת), A=עור פנים
-async function analyze(img) {
-  found = false;
-  try { await loadModels(); } catch (e) { console.warn("models:", e); }
-  if (faceLandmarker) {
-    const L = faceLandmarker.detect(img).faceLandmarks?.[0];
-    if (L) {
-      found = true;
-      const P = i => [L[i].x, L[i].y];
-      const [top, chin, l, r] = [10, 152, 234, 454].map(P);
-      face = [(l[0] + r[0]) / 2, (top[1] + chin[1]) / 2, Math.abs(r[0] - l[0]) / 2, Math.abs(chin[1] - top[1]) / 2];
-      const eye = (a, b, c, d) => { const [x1] = P(a), [x2] = P(b), [, y3] = P(c), [, y4] = P(d);
-        return [(x1 + x2) / 2, (y3 + y4) / 2, Math.abs(x2 - x1) * 0.8, Math.max(0.012, Math.abs(y4 - y3)) * 1.6]; };
-      eyeL = eye(33, 133, 159, 145); eyeR = eye(362, 263, 386, 374);
-      tearL = P(33); tearR = P(263);
-      const [mx1] = P(61), [mx2] = P(291), [, my1] = P(13), [, my2] = P(14);
-      mouth = [(mx1 + mx2) / 2, (my1 + my2) / 2, Math.abs(mx2 - mx1), Math.max(0.02, Math.abs(my2 - my1))];
-    }
-  }
-  const person = new Float32Array(SN * SN), hair = new Float32Array(SN * SN), skin = new Float32Array(SN * SN);
-  let ok = false;
-  if (segmenter) {
-    try {
-      const res = segmenter.segment(img), M = res.confidenceMasks;
-      if (M && M.length >= 4) {
-        const get = m => { const d = m.getAsFloat32Array(); return [d, m.width, m.height]; };
-        const [bg, bw, bh] = get(M[0]), [hr] = get(M[1]), [fs] = get(M[3]);
-        for (let y = 0; y < SN; y++) for (let x = 0; x < SN; x++) {
-          const k = Math.floor(y / SN * bh) * bw + Math.floor(x / SN * bw), i = y * SN + x;
-          person[i] = 1 - bg[k]; hair[i] = hr[k]; skin[i] = fs[k];
-        }
-        ok = person.reduce((s, v) => s + v, 0) > SN * SN * 0.03;   // אם לא נמצא אדם, משתמשים בהערכה
-      }
-      res.close?.();
-    } catch (e) { console.warn("segment:", e); }
-  }
-  if (!ok) for (let y = 0; y < SN; y++) for (let x = 0; x < SN; x++) {   // בלי מודל: ראש וכתפיים משוערים
-    const u = (x / SN - face[0]) / (face[2] * 1.3), v = (y / SN - face[1]) / (face[3] * 1.35), i = y * SN + x;
-    const head = Math.hypot(u, v) < 1, body = y / SN > face[1] + face[3] && Math.abs(x / SN - face[0]) < face[2] * 2.6;
-    person[i] = head || body ? 1 : 0;
-    hair[i] = head && v < -0.35 ? 1 : 0;
-    skin[i] = Math.hypot(u * 1.3, v * 1.35) < 1 ? 1 : 0;
-  }
-  // השפעת שיער: מורחבת החוצה, כדי שהשיער "יזרום" אל מחוץ לקו הראש
-  let a = Float32Array.from(hair), b = new Float32Array(SN * SN);
-  for (let pass = 0; pass < 5; pass++) {
-    for (let y = 0; y < SN; y++) for (let x = 0; x < SN; x++) {
-      let s = 0;
-      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-        const xx = x + dx, yy = y + dy;
-        if (xx >= 0 && yy >= 0 && xx < SN && yy < SN) s = Math.max(s, a[yy * SN + xx] * (1 - (Math.abs(dx) + Math.abs(dy)) / 9));
-      }
-      b[y * SN + x] = s;
-    }
-    [a, b] = [b, a];
-  }
-  for (let i = 0; i < SN * SN; i++) {
-    seg[i * 4] = person[i] * 255; seg[i * 4 + 1] = hair[i] * 255; seg[i * 4 + 2] = Math.min(1, a[i]) * 255; seg[i * 4 + 3] = skin[i] * 255;
-  }
-  findStrands(hair);
-  upload();
-}
-
-// ---------- קווצות שיער מצוירות: מתחילות בקצה השיער ועפות ברוח ----------
-let strands = [];
-function findStrands(hair) {
-  strands = [];
-  const px = photo.getContext("2d").getImageData(0, 0, W, H).data;
-  const hairAt = (u, v) => { const x = Math.floor(u * SN), y = Math.floor(v * SN); return x < 0 || y < 0 || x >= SN || y >= SN ? 0 : hair[y * SN + x]; };
-  for (let deg = -190; deg <= 10; deg += 3) {   // קשת עליונה וצדדים של הראש
-    const th = deg * Math.PI / 180, dx = Math.cos(th) * face[2], dy = Math.sin(th) * face[3];
-    let edge = null;
-    for (let k = 0.6; k < 2.4; k += 0.03) if (hairAt(face[0] + dx * k, face[1] + dy * k) > 0.45) edge = k;
-    if (edge === null) continue;
-    const u = face[0] + dx * edge, v = face[1] + dy * edge;
-    const iu = face[0] + dx * (edge - 0.12), iv = face[1] + dy * (edge - 0.12);   // צבע מעט פנימה
-    const pi = (Math.min(H - 1, Math.max(0, Math.round(iv * H))) * W + Math.min(W - 1, Math.max(0, Math.round(iu * W)))) * 4;
-    for (let n = 0; n < 3; n++) strands.push({ u, v, side: Math.cos(th), up: Math.sin(th) < 0.1,
-      col: `rgba(${px[pi]},${px[pi + 1]},${px[pi + 2]},0.9)`, len: 0.5 + Math.random(), ph: Math.random() * 6, w: 1.5 + Math.random() * 2 });
-  }
-}
-function drawStrands(I) {
-  if (I < 0.05) return;
-  f.lineCap = "round";
-  for (const s of strands) {
-    const x = s.u * W, y = s.v * H;
-    // אותו כיוון כמו בשיער: למעלה ולאחור, ובצדדים החוצה
-    let dx = s.side * 0.55, dy = -1;
-    if (!s.up) { dx = Math.sign(s.side || 1); dy = -0.35; }
-    const n = Math.hypot(dx, dy); dx /= n; dy /= n;
-    const L = (30 + s.len * 90) * I, wob = Math.sin(t * 22 + s.ph) * L * 0.35;
-    f.strokeStyle = s.col; f.lineWidth = s.w;
-    f.beginPath(); f.moveTo(x, y);
-    f.quadraticCurveTo(x + dx * L * 0.5 - dy * wob, y + dy * L * 0.5 + dx * wob, x + dx * L - dy * wob * 0.4, y + dy * L + dx * wob * 0.4);
-    f.stroke();
-  }
-}
-
-// ---------- WebGL: האדם (עם הרוח) מעל הרקע הזז ----------
+// ---------- WebGL: המצלמה החיה מעל הרקע הזז ----------
 const glc = $("gl"); glc.width = W; glc.height = H;
 const gl = glc.getContext("webgl", { preserveDrawingBuffer: true });
 const vs = `attribute vec2 pos; varying vec2 uv; void main(){ uv = vec2(pos.x * .5 + .5, .5 - pos.y * .5); gl_Position = vec4(pos, 0., 1.); }`;
-const fs = `precision highp float;
+const fs = `precision mediump float;
 varying vec2 uv;
-uniform sampler2D img, seg, bg;
-uniform vec4 face, eyeL, eyeR, mouth;
+uniform sampler2D vid, mask, bg;
+uniform vec4 crop;      // החלק מהמצלמה שמוצג (3:4)
 uniform vec2 jitter;
-uniform float I, t, aspect;
-float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + vec2(1., 1.)), f.x), f.y); }
-vec2 squint(vec2 p, vec4 e){
-  vec2 q = (p - e.xy) / vec2(e.z * 1.1, e.w * 2.2); float w = exp(-dot(q, q) * 1.6);
-  return vec2(0., -(p.y - e.y) * w * 0.7 * I);
-}
+uniform float hasMask, I;
 void main(){
-  vec2 c = face.xy, r = face.zw;
-  vec2 p = uv + jitter;               // רעד קטן של כל הראש
-  vec2 q = (p - c) / r; float rr = length(q);
-  vec4 s0 = texture2D(seg, p);
-  float skinHere = s0.a;
-  vec2 d = vec2(0.);
-  // --- הפנים: שינויים קטנים ואמינים בלבד, כדי שתמיד יזהו ---
-  // עיניים מצטמצמות
-  d += squint(p, eyeL) + squint(p, eyeR);
-  // שפתיים רועדות
-  vec2 mq = (p - mouth.xy) / vec2(mouth.z * 0.8, mouth.z * 0.45); float mw = exp(-dot(mq, mq) * 2.);
-  d.y += sin(t * 55. + p.x * 120.) * mw * 0.005 * I;
-  d.x += (p.x - mouth.x) * mw * 0.12 * I;
-  // הלחיים רוטטות רק בקצה הפנים, ליד הלסת
-  float jaw = smoothstep(0.7, 0.95, rr) * smoothstep(1.15, 0.95, rr) * smoothstep(-0.2, 0.3, q.y);
-  d.x += sin(t * 46. + q.y * 30.) * jaw * 0.006 * I;
-  // --- השיער בלבד: זורם למעלה ולאחור, ולצדדים ---
-  float side = clamp(q.x, -1.5, 1.5);
-  vec2 hd = normalize(vec2(side * 0.55 / aspect, -1.0));
-  if (q.y > -0.1) hd = normalize(vec2(sign(q.x) * 1.0 / aspect, -0.35));   // שיער בצדדים עף החוצה
-  float strand = 0.5 + 0.9 * vn(vec2(atan(q.y, q.x) * 26., t * 3.)) + 0.25 * sin(t * 20. + p.x * 90.);
-  float pull = s0.b * (1. - skinHere) * smoothstep(0.55, 0.95, rr) * 0.13 * I * strand;
-  vec2 s = p - d - hd * pull;
-  vec4 sc = texture2D(seg, s);
-  if (sc.a > 0.5 && pull > 0.0) { s = p - d; sc = texture2D(seg, s); }   // לא מושכים עור אל השיער
-  // --- הבגדים מתנפנפים קצת ---
-  float cloth = step(c.y + r.y * 1.1, p.y) * (1. - sc.g) * (1. - sc.a);
-  s.x += sin(t * 30. + p.y * 60.) * cloth * 0.004 * I;
-  // טשטוש תנועה רק בשיער
-  float hs = sc.g * I;
-  vec3 col = vec3(0.);
-  for (int k = 0; k < 6; k++) col += texture2D(img, clamp(s + hd * float(k) * 0.006 * hs, vec2(0.002), vec2(0.998))).rgb;
-  col /= 6.;
-  float person = smoothstep(0.35, 0.65, max(sc.r, s0.r * skinHere)) * step(0.001, s.x) * step(s.x, 0.999) * step(0.001, s.y) * step(s.y, 0.999);
+  vec2 p = uv + jitter;
+  vec2 v = crop.xy + vec2(1. - p.x, p.y) * crop.zw;      // מראה, כמו שרואים את עצמנו
+  vec3 me = texture2D(vid, v).rgb;
+  float m = hasMask > 0.5 ? smoothstep(0.3, 0.7, texture2D(mask, v).r) : 1.;
   vec3 back = texture2D(bg, uv).rgb;
-  gl_FragColor = vec4(mix(back, col, person), 1.);
+  // קצת "אוויר" על הפנים: מעט הבהרה וניגודיות כשהרוח חזקה
+  me = mix(me, me * 1.06 + 0.02, I * 0.5);
+  gl_FragColor = vec4(mix(back, me, m), 1.);
 }`;
 function shd(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; }
 const prog = gl.createProgram();
@@ -297,17 +135,47 @@ const U = n => gl.getUniformLocation(prog, n);
 function tex(unit) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   return t; }
-const imgTex = tex(0), segTex = tex(1), bgTex = tex(2);
-gl.uniform1i(U("img"), 0); gl.uniform1i(U("seg"), 1); gl.uniform1i(U("bg"), 2);
-function upload() {
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, imgTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo);
-  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, segTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SN, SN, 0, gl.RGBA, gl.UNSIGNED_BYTE, seg);
-  gl.uniform4fv(U("face"), face); gl.uniform4fv(U("eyeL"), eyeL); gl.uniform4fv(U("eyeR"), eyeR); gl.uniform4fv(U("mouth"), mouth);
-  gl.uniform1f(U("aspect"), W / H);
-}
+const vidTex = tex(0), maskTex = tex(1), bgTex = tex(2);
+gl.uniform1i(U("vid"), 0); gl.uniform1i(U("mask"), 1); gl.uniform1i(U("bg"), 2);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
+// מסכה: האדם = 255. מחליקים בין פריימים כדי שהקצוות לא ירצדו
+let maskBuf = null, maskW = 0, maskH = 0, hasMask = false, invert = null, lastSeg = -1;
+function updateMask(now) {
+  if (!segmenter || video.readyState < 2 || now - lastSeg < 30) return;
+  lastSeg = now;
+  const res = segmenter.segmentForVideo(video, now);
+  const masks = res.confidenceMasks;
+  if (masks && masks.length) {
+    const m = masks[masks.length - 1], data = m.getAsFloat32Array();
+    if (!maskBuf || m.width !== maskW) { maskW = m.width; maskH = m.height; maskBuf = new Uint8Array(maskW * maskH); }
+    if (invert === null) {   // לבדוק פעם אחת אם המודל מחזיר "אדם" או "רקע"
+      let mid = 0, edge = 0, nm = 0, ne = 0;
+      for (let y = 0; y < maskH; y++) for (let x = 0; x < maskW; x++) {
+        const v = data[y * maskW + x], cx = Math.abs(x / maskW - 0.5), cy = Math.abs(y / maskH - 0.5);
+        if (cx < 0.15 && cy < 0.2) { mid += v; nm++; } else if (cx > 0.42) { edge += v; ne++; }
+      }
+      invert = mid / nm < edge / ne;
+    }
+    let cover = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = (invert ? 1 - data[i] : data[i]) * 255;
+      maskBuf[i] = maskBuf[i] * 0.4 + v * 0.6;
+      cover += maskBuf[i];
+    }
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, maskW, maskH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, maskBuf);
+    hasMask = cover / (255 * data.length) > 0.03;   // לא זוהה אדם? מראים את כל המצלמה
+    if (!hasMask) invert = null;
+  }
+  res.close?.();
+}
+function updateCrop() {
+  const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
+  const want = W / H, have = vw / vh;
+  if (have > want) { const s = want / have; gl.uniform4f(U("crop"), (1 - s) / 2, 0, s, 1); }
+  else { const s = have / want; gl.uniform4f(U("crop"), 0, (1 - s) / 2, 1, s); }
+}
 // ---------- הרקעים: ציור פשוט שרץ לקראתכם ----------
 const bgc = document.createElement("canvas"); bgc.width = BW; bgc.height = BH;
 const b = bgc.getContext("2d");
@@ -366,15 +234,14 @@ function drawBg(I) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bgc);
 }
 
-// ---------- מעל האדם: חפצים שעפים, ודמעות ----------
+
+// ---------- מעל הכול: חפצים שעפים לכיוונכם ----------
 const fx = $("fx"), f = fx.getContext("2d"); fx.width = W; fx.height = H;
-let flyers = [], tears = [];
+let flyers = [];
 function drawFx(I, dt) {
   f.clearRect(0, 0, W, H);
-  drawStrands(I);
-  if (I > 0.08 && Math.random() < dt * (2 + I * 10)) {   // חפץ חדש מגיע מהעומק
-    const a = Math.random() * Math.PI * 2;
-    flyers.push({ e: scene.items[Math.floor(Math.random() * scene.items.length)], a, z: 0, spin: (Math.random() - 0.5) * 12, rot: 0 });
+  if (I > 0.08 && Math.random() < dt * (2 + I * 10)) {
+    flyers.push({ e: scene.items[Math.floor(Math.random() * scene.items.length)], a: Math.random() * Math.PI * 2, z: 0, spin: (Math.random() - 0.5) * 12, rot: 0 });
   }
   for (const o of flyers) {
     o.z += dt * (0.5 + I * 1.4); o.rot += o.spin * dt;
@@ -384,80 +251,82 @@ function drawFx(I, dt) {
     f.restore();
   }
   flyers = flyers.filter(o => o.z < 1.15);
-  if (found && I > 0.3 && Math.random() < dt * 14 * I) {   // דמעות מזוויות העיניים, עפות החוצה
-    for (const [tx, ty, s] of [[...tearL, -1], [...tearR, 1]]) tears.push({ x: tx * W, y: ty * H, vx: s * (250 + Math.random() * 250) * I, vy: -40 - Math.random() * 80, life: 0.8 });
+  // פסי רוח דקים מלפנים, לכיוונכם
+  if (I > 0.05) {
+    f.globalAlpha = 0.2 + I * 0.4; f.strokeStyle = "#fff"; f.lineWidth = 2; f.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const a = i * 2.4 + 0.5, z = fract(i / 18 + travel * 2.2 + i * 0.31), zz = z * z, r0 = 60 + zz * 700, L = 20 + zz * 140 * I;
+      f.moveTo(W / 2 + Math.cos(a) * r0, H * 0.42 + Math.sin(a) * r0); f.lineTo(W / 2 + Math.cos(a) * (r0 + L), H * 0.42 + Math.sin(a) * (r0 + L));
+    }
+    f.stroke(); f.globalAlpha = 1;
   }
-  f.globalAlpha = 1;
-  for (const d of tears) {
-    d.life -= dt; d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 120 * dt;
-    f.fillStyle = `rgba(190,230,255,${Math.max(0, d.life)})`;
-    f.beginPath(); f.ellipse(d.x, d.y, 7, 4, Math.atan2(d.vy, d.vx), 0, 7); f.fill();
-  }
-  tears = tears.filter(d => d.life > 0);
 }
 
-// ---------- הכפתור (בגרסת הבדיקה: על המסך או מקש רווח) ----------
-let holding = false, hold = 0, I = 0, vel = 0, peak = 0, t = 0;
+// ---------- הכפתור (בבדיקה: על המסך או רווח. בהמשך: השלט) ----------
+let holding = false, hold = 0, I = 0, peak = 0, t = 0;
 const windBtn = $("windBtn");
-const setHold = v => { holding = v; windBtn.classList.toggle("on", v); };
+const setHold = v => { if (v && !holding) peak = 0; holding = v; windBtn.classList.toggle("on", v); if (!v && peak > 0.3) setTimeout(showShot, 250); };
 windBtn.addEventListener("pointerdown", e => { e.preventDefault(); setHold(true); });
-for (const ev of ["pointerup", "pointercancel", "pointerleave"]) windBtn.addEventListener(ev, () => setHold(false));
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) windBtn.addEventListener(ev, () => holding && setHold(false));
 windBtn.addEventListener("contextmenu", e => e.preventDefault());
-addEventListener("keydown", e => { if (e.code === "Space" && !$("sWind").hidden) { e.preventDefault(); setHold(true); } });
-addEventListener("keyup", e => { if (e.code === "Space") setHold(false); });
-function resetWind() { peak = 0; hold = 0; I = 0; vel = 0; flyers = []; tears = []; }
+addEventListener("keydown", e => { if (e.code === "Space" && !$("sLive").hidden && !e.repeat) { e.preventDefault(); setHold(true); } });
+addEventListener("keyup", e => { if (e.code === "Space" && holding) setHold(false); });
 
+// צילום: הרגע הכי חזק נשמר אוטומטית
 const best = document.createElement("canvas"); best.width = W; best.height = H;
 function keepBest() { const c = best.getContext("2d"); c.drawImage(glc, 0, 0); c.drawImage(fx, 0, 0); }
-
-let last = performance.now();
-function frame(now) {
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
-  if (!$("sWind").hidden) {
-    if (holding) {
-      hold += dt;
-      const target = MAX * Math.min(1, Math.pow(hold / RAMP_SECONDS, 1.2));
-      I += (target - I) * Math.min(1, dt * 6); vel = 0;
-    } else {
-      hold = Math.max(0, hold - dt * 3);
-      vel += (-I * 160 - vel * 9) * dt; I += vel * dt;
-      if (Math.abs(I) < 0.002 && Math.abs(vel) < 0.01) { I = 0; vel = 0; }
-    }
-    const Ip = Math.max(0, I);
-    travel += dt * (0.12 + Ip * 0.9);   // הרקע רץ מהר יותר כשהרוח חזקה
-    drawBg(Ip);
-    gl.viewport(0, 0, W, H);
-    gl.uniform1f(U("I"), I); gl.uniform1f(U("t"), t);
-    gl.uniform2f(U("jitter"), (Math.random() - 0.5) * 0.008 * Ip, (Math.random() - 0.5) * 0.008 * Ip);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    drawFx(Ip, dt);
-    $("meter").style.width = Ip / MAX * 100 + "%";
-    if (I > peak + 0.02) { peak = I; keepBest(); }
-  }
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-
-// ---------- שמירת תמונה ----------
-$("saveBtn").onclick = async () => {
-  if (peak < 0.05) keepBest();
+let shotURL = null;
+function showShot() {
   const out = document.createElement("canvas"); out.width = W; out.height = H + 90;
   const o = out.getContext("2d");
   o.drawImage(best, 0, 0);
   o.fillStyle = "#0f1d2e"; o.fillRect(0, H, W, 90);
   o.fillStyle = "#ffd23f"; o.font = "bold 38px 'Segoe UI', Arial"; o.textAlign = "center"; o.direction = "rtl";
   o.fillText("🌬️ עברתי את מבחן הרוח!", W / 2, H + 58);
-  const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.92));
+  out.toBlob(bl => {
+    if (shotURL) URL.revokeObjectURL(shotURL);
+    shotURL = URL.createObjectURL(bl); $("shotImg").src = shotURL; $("shotImg").dataset.ready = "1";
+    $("shot").hidden = false;
+  }, "image/jpeg", 0.92);
+  $("flash").style.transition = "none"; $("flash").style.opacity = 0.8;
+  requestAnimationFrame(() => { $("flash").style.transition = "opacity .4s"; $("flash").style.opacity = 0; });
+}
+$("snapBtn").onclick = () => { keepBest(); showShot(); };
+$("closeShot").onclick = () => { $("shot").hidden = true; };
+$("saveBtn").onclick = async () => {
+  const blob = await (await fetch(shotURL)).blob();
   const file = new File([blob], "wind-selfie.jpg", { type: "image/jpeg" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: "מבחן הרוח" }); return; } catch (e) { if (e.name === "AbortError") return; }
   }
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "wind-selfie.jpg"; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  const a = document.createElement("a"); a.href = shotURL; a.download = "wind-selfie.jpg"; a.click();
 };
 
-window.__wind = { photo, analyze, show, pickScene, resetWind, seg, upload, findStrands, get I() { return I; }, get found() { return found; }, setHold, loadModels,
-  setScene(i) { scene = SCENES[i]; $("scene").textContent = scene.title; } };
+// ---------- הלולאה ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
+  if (!$("sLive").hidden && video.readyState >= 2) {
+    if (holding) { hold += dt; I += (Math.min(1, hold / RAMP_SECONDS) - I) * Math.min(1, dt * 5); }
+    else { hold = 0; I += (0 - I) * Math.min(1, dt * 3); }
+    travel += dt * (0.15 + I * 1.1);
+    updateMask(now);
+    drawBg(I);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vidTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    updateCrop();
+    gl.viewport(0, 0, W, H);
+    gl.uniform1f(U("hasMask"), hasMask ? 1 : 0); gl.uniform1f(U("I"), I);
+    gl.uniform2f(U("jitter"), (Math.random() - 0.5) * 0.01 * I, (Math.random() - 0.5) * 0.01 * I);   // רעד מהרוח
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    drawFx(I, dt);
+    $("meter").style.width = I * 100 + "%";
+    if (holding && I > peak + 0.03) { peak = I; keepBest(); }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__wind = { get I() { return I; }, get hasMask() { return hasMask; }, setHold, video, pickScene };
 </script>
 </body>
 </html>
